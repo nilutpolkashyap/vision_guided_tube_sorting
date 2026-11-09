@@ -1,0 +1,56 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://ros.org/wiki/xacro">
+  <xacro:macro name="d405_camera" params="parent prefix xyz rpy sim_gazebo width height fps hfov near far">
+    <!-- Approximate solid housing. camera_link is the front-face center;
+         the actual housing/lens reference offsets require CAD or calibration. -->
+    <link name="${prefix}camera_link">
+      <inertial>
+        <origin xyz="-0.0115 0 0"/>
+        <mass value="0.06"/>
+        <inertia ixx="0.00001764" ixy="0" ixz="0"
+                 iyy="0.000011465" iyz="0" izz="0.000011465"/>
+      </inertial>
+      <visual>
+        <origin xyz="-0.0115 0 0"/>
+        <geometry><box size="0.023 0.042 0.042"/></geometry>
+        <material name="d405_gray"><color rgba="0.25 0.27 0.30 1"/></material>
+      </visual>
+      <collision>
+        <origin xyz="-0.0115 0 0"/>
+        <geometry><box size="0.023 0.042 0.042"/></geometry>
+      </collision>
+    </link>
+    <joint name="${prefix}camera_mount_joint" type="fixed">
+      <parent link="${parent}"/><child link="${prefix}camera_link"/>
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+    </joint>
+    <!-- ROS camera optical convention: +Z forward, +X right, +Y down.
+         Gazebo renders along camera_link +X with +Z up. -->
+    <link name="${prefix}camera_depth_optical_frame"/>
+    <joint name="${prefix}camera_depth_optical_joint" type="fixed">
+      <parent link="${prefix}camera_link"/>
+      <child link="${prefix}camera_depth_optical_frame"/>
+      <origin xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+    </joint>
+    <xacro:if value="${sim_gazebo}">
+      <gazebo reference="${prefix}camera_link">
+        <sensor name="d405_rgbd" type="rgbd_camera">
+          <always_on>true</always_on>
+          <update_rate>${fps}</update_rate>
+          <topic>/d405</topic>
+          <!-- Images use optical frame headers. Harmonic's cloud coordinates
+               remain in camera_link axes and its dedicated ROS bridge corrects
+               their frame_id. Rendering still follows camera_link +X. -->
+          <gz_frame_id>${prefix}camera_depth_optical_frame</gz_frame_id>
+          <camera>
+            <optical_frame_id>${prefix}camera_depth_optical_frame</optical_frame_id>
+            <horizontal_fov>${hfov}</horizontal_fov>
+            <image><width>${width}</width><height>${height}</height><format>R8G8B8</format></image>
+            <clip><near>${near}</near><far>${far}</far></clip>
+            <depth_camera><clip><near>${near}</near><far>${far}</far></clip></depth_camera>
+          </camera>
+        </sensor>
+      </gazebo>
+    </xacro:if>
+  </xacro:macro>
+</robot>

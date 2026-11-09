@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<robot name="gen3_lite_d405" xmlns:xacro="http://ros.org/wiki/xacro">
+  <!-- Include the unchanged arm/gripper; it declares prefix and sim_gazebo. -->
+  <xacro:include filename="$(find kinova_gen3_lite_description)/urdf/gen3_lite.urdf.xacro"/>
+  <xacro:arg name="camera_xyz" default="-0.05996 0.01561 0.04815"/>
+  <!-- RPY equivalent of the lab's normalized quaternion (x,y,z,w):
+       -0.003040 -0.703660 -0.015836 0.710354. -->
+  <xacro:arg name="camera_rpy" default="1.0754662129409733 -1.5503730824451551 -1.1021630898785815"/>
+  <xacro:arg name="camera_width" default="640"/>
+  <xacro:arg name="camera_height" default="480"/>
+  <xacro:arg name="camera_fps" default="30"/>
+  <xacro:arg name="camera_hfov" default="1.518436449"/>
+  <xacro:arg name="camera_near" default="0.07"/>
+  <xacro:arg name="camera_far" default="0.5"/>
+  <xacro:include filename="$(find kinova_gen3_lite_description)/urdf/d405_camera.xacro"/>
+  <xacro:d405_camera parent="${prefix}end_effector_link" prefix="${prefix}"
+    xyz="$(arg camera_xyz)" rpy="$(arg camera_rpy)" sim_gazebo="$(arg sim_gazebo)"
+    width="$(arg camera_width)" height="$(arg camera_height)" fps="$(arg camera_fps)"
+    hfov="$(arg camera_hfov)" near="$(arg camera_near)" far="$(arg camera_far)"/>
+</robot>

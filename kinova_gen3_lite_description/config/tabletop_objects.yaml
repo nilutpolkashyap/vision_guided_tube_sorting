@@ -1,0 +1,39 @@
+# All positions are in metres. RPY angles are in radians.
+# Named color placeholders: RGBA channels are in [0, 1]. Alpha=1 is opaque.
+# Pick one of these names in each tube's color field, or edit the RGBA values.
+colors:
+  red:    [0.85, 0.10, 0.10, 1.0]
+  green:  [0.10, 0.70, 0.20, 1.0]
+  blue:   [0.10, 0.30, 0.90, 1.0]
+  yellow: [0.95, 0.80, 0.10, 1.0]
+  orange: [0.95, 0.40, 0.05, 1.0]
+  purple: [0.60, 0.15, 0.80, 1.0]
+  white:  [0.90, 0.90, 0.90, 1.0]
+
+# Rack origin is its centered bottom; this pose is relative to tabletop center.
+rack_pose: [-0.05, 0.08, 0.0, 0.0, 0.0, 0.0]
+
+# Empty destination rack mirrored across the table centerline. At the default
+# table/base positions it is as far from the arm base as the full rack.
+empty_rack_pose: [-0.05, -0.08, 0.0, 0.0, 0.0, 0.0]
+
+# Tube origins are their bottom centers. Positions are relative to rack origin
+# and rotate with rack_pose. Adjust these poses to align with your rack holes.
+# New rack: 5 columns x 3 rows on a 0.041 m pitch.
+# Column centers X: -0.082, -0.041, 0, 0.041, 0.082.
+# Row centers Y: -0.041, 0, 0.041.
+# Z is tube bottom height, not its center. The simplified base is 0.006 m thick.
+# Start 1 mm above that base; adjust exact poses for the mesh-collision variant.
+test_tubes:
+  - name: test_tube_1
+    color: red
+    pose: [-0.082, 0.0, 0.007, 0.0, 0.0, 0.0]
+  - name: test_tube_2
+    color: green
+    pose: [-0.041, 0.0, 0.007, 0.0, 0.0, 0.0]
+  - name: test_tube_3
+    color: blue
+    pose: [0.0, 0.0, 0.007, 0.0, 0.0, 0.0]
+  - name: test_tube_4
+    color: yellow
+    pose: [0.041, 0.0, 0.007, 0.0, 0.0, 0.0]

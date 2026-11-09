@@ -1,0 +1,8 @@
+# Harmonic's Ogre2 RGB-D point coordinates use camera_link axes:
+# X forward, Y left, Z up. They are copied unchanged by ros_gz_bridge.
+# gazebo_camera.launch.py overrides only this bridge's frame_id to camera_link.
+- ros_topic_name: /camera/camera/depth/color/points
+  gz_topic_name: /d405/points
+  ros_type_name: sensor_msgs/msg/PointCloud2
+  gz_type_name: gz.msgs.PointCloudPacked
+  direction: GZ_TO_ROS

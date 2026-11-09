@@ -1,0 +1,30 @@
+<?xml version='1.0' encoding='utf-8'?>
+<sdf version="1.9">
+  <model name="table">
+    <static>true</static>
+    <link name="body">
+      <visual name="visual">
+        <pose>0 0 0.715 1.5707963267948966 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>package://kinova_gen3_lite_description/models/table.stl</uri>
+            <scale>0.001 0.001 0.001</scale>
+          </mesh>
+        </geometry>
+        <material>
+          <ambient>0.42 0.24 0.10 1</ambient>
+          <diffuse>0.62 0.36 0.16 1</diffuse>
+        </material>
+      </visual>
+      <collision name="collision">
+        <pose>0 0 0.715 1.5707963267948966 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>package://kinova_gen3_lite_description/models/table.stl</uri>
+            <scale>0.001 0.001 0.001</scale>
+          </mesh>
+        </geometry>
+      </collision>
+    </link>
+  </model>
+</sdf>

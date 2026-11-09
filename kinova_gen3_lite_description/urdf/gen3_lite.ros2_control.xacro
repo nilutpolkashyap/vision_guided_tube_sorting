@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://ros.org/wiki/xacro">
+  <xacro:macro name="controlled_joint" params="name initial:=0.0">
+    <joint name="${name}">
+      <command_interface name="position"/>
+      <state_interface name="position">
+        <param name="initial_value">${initial}</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+  </xacro:macro>
+  <xacro:macro name="mimic_state_joint" params="name initial:=0.0">
+    <joint name="${name}">
+      <!-- Gazebo reads the multiplier and offset from the URDF mimic joint. -->
+      <state_interface name="position">
+        <param name="initial_value">${initial}</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+  </xacro:macro>
+  <xacro:macro name="gen3_lite_gazebo_control" params="prefix">
+    <ros2_control name="Gen3LiteGazeboSystem" type="system">
+      <hardware>
+        <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+      </hardware>
+      <xacro:controlled_joint name="${prefix}joint_1"/>
+      <xacro:controlled_joint name="${prefix}joint_2"/>
+      <xacro:controlled_joint name="${prefix}joint_3"/>
+      <xacro:controlled_joint name="${prefix}joint_4"/>
+      <xacro:controlled_joint name="${prefix}joint_5"/>
+      <xacro:controlled_joint name="${prefix}joint_6"/>
+      <xacro:controlled_joint name="${prefix}right_finger_bottom_joint"/>
+      <xacro:mimic_state_joint name="${prefix}right_finger_tip_joint" initial="-0.1"/>
+      <xacro:mimic_state_joint name="${prefix}left_finger_bottom_joint"/>
+      <xacro:mimic_state_joint name="${prefix}left_finger_tip_joint" initial="-0.1"/>
+    </ros2_control>
+  </xacro:macro>
+</robot>

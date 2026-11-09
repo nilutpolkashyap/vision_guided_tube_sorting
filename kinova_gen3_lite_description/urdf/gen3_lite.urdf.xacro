@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<robot name="gen3_lite" xmlns:xacro="http://ros.org/wiki/xacro">
+  <xacro:arg name="prefix" default=""/>
+  <xacro:arg name="sim_gazebo" default="false"/>
+  <xacro:arg name="controllers_file" default="$(find kinova_gen3_lite_description)/config/ros2_controllers.yaml"/>
+  <xacro:property name="prefix" value="$(arg prefix)"/>
+  <xacro:include filename="$(find kinova_gen3_lite_description)/urdf/gen3_lite_geometry.xacro"/>
+
+  <link name="world"/>
+  <xacro:gen3_lite_arm parent="world" prefix="${prefix}">
+    <origin xyz="0 0 0.7654" rpy="0 0 0"/>
+  </xacro:gen3_lite_arm>
+  <xacro:gen3_lite_gripper parent="${prefix}dummy_link" prefix="${prefix}"/>
+
+  <xacro:if value="$(arg sim_gazebo)">
+    <xacro:include filename="$(find kinova_gen3_lite_description)/urdf/gen3_lite.ros2_control.xacro"/>
+    <xacro:gen3_lite_gazebo_control prefix="${prefix}"/>
+    <gazebo>
+      <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+        <parameters>$(arg controllers_file)</parameters>
+      </plugin>
+    </gazebo>
+  </xacro:if>
+</robot>

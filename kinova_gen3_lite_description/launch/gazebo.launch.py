@@ -1,0 +1,265 @@
+"""Simulate the Gen3 Lite and gripper with Gazebo Harmonic and ros2_control."""
+
+import os
+import math
+import re
+import xml.etree.ElementTree as ET
+
+import yaml
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import (
+    AppendEnvironmentVariable, DeclareLaunchArgument, EmitEvent,
+    IncludeLaunchDescription, OpaqueFunction, RegisterEventHandler,
+)
+from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessExit
+from launch.events import Shutdown
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import Command, FindExecutable, LaunchConfiguration, PathJoinSubstitution
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+from launch_ros.substitutions import FindPackageShare
+
+
+def after_success(actions):
+    """Start dependents only if the preceding process succeeded."""
+    def callback(event, context):
+        if event.returncode != 0:
+            return [EmitEvent(event=Shutdown(reason='Robot spawn or controller startup failed.'))]
+        return actions
+    return callback
+
+
+def compose_poses(parent, child):
+    """Compose XYZ/RPY poses without adding runtime TF dependencies."""
+    def rotation(pose):
+        r, p, y = pose[3:]
+        cr, sr, cp, sp, cy, sy = math.cos(r), math.sin(r), math.cos(p), math.sin(p), math.cos(y), math.sin(y)
+        return [
+            [cy*cp, cy*sp*sr-sy*cr, cy*sp*cr+sy*sr],
+            [sy*cp, sy*sp*sr+cy*cr, sy*sp*cr-cy*sr],
+            [-sp, cp*sr, cp*cr],
+        ]
+    a, b = rotation(parent), rotation(child)
+    xyz = [parent[i] + sum(a[i][k]*child[k] for k in range(3)) for i in range(3)]
+    rot = [[sum(a[i][k]*b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+    cp = math.hypot(rot[0][0], rot[1][0])
+    pitch = math.atan2(-rot[2][0], cp)
+    if cp > 1e-10:
+        roll, yaw = math.atan2(rot[2][1], rot[2][2]), math.atan2(rot[1][0], rot[0][0])
+    else:
+        roll, yaw = math.atan2(-rot[1][2], rot[1][1]), 0.0
+    return xyz + [roll, pitch, yaw]
+
+
+def build_tube_sdf(model_file, tube, colors):
+    """Apply a named palette color to a tube instance without editing its STL."""
+    name = tube['name']
+    if not isinstance(name, str) or re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', name) is None:
+        raise ValueError('Tube names must start with a letter and contain letters, numbers, or underscores')
+    color_name = tube.get('color', 'red')
+    if not isinstance(color_name, str) or color_name not in colors:
+        raise ValueError(f'Unknown color {color_name!r} for tube {name}; choose a name from colors')
+    rgba = colors[color_name]
+    if not isinstance(rgba, (list, tuple)) or len(rgba) != 4:
+        raise ValueError(f'Color {color_name} must have four RGBA channels in [0, 1]')
+    try:
+        values = [float(value) for value in rgba]
+    except (TypeError, ValueError) as error:
+        raise ValueError(f'Color {color_name} must have four numeric RGBA channels') from error
+    if not all(math.isfinite(value) and 0 <= value <= 1 for value in values):
+        raise ValueError(f'Color {color_name} channels must be finite and in [0, 1]')
+    root = ET.parse(model_file).getroot()
+    root.find('model').set('name', name)
+    for visual in root.findall('model/link/visual'):
+        material = visual.find('material')
+        if material is None:
+            material = ET.SubElement(visual, 'material')
+        for channel in ['ambient', 'diffuse']:
+            element = material.find(channel)
+            if element is None:
+                element = ET.SubElement(material, channel)
+            element.text = ' '.join(str(value) for value in values)
+    return ET.tostring(root, encoding='unicode')
+
+
+def spawn_tabletop_models(context):
+    """Insert full and empty fixed racks, with four tubes in the first rack."""
+    table_x = float(LaunchConfiguration('table_x').perform(context))
+    table_y = float(LaunchConfiguration('table_y').perform(context))
+    tabletop_z = (float(LaunchConfiguration('table_z').perform(context)) +
+                  float(LaunchConfiguration('tabletop_height').perform(context)))
+    share = get_package_share_directory('kinova_gen3_lite_description')
+    with open(LaunchConfiguration('objects_config').perform(context), encoding='utf-8') as stream:
+        placements = yaml.safe_load(stream)
+    rack_pose = placements['rack_pose']
+    rack_collision = LaunchConfiguration('rack_collision').perform(context)
+    rack_model = 'test_tube_rack_mesh' if rack_collision == 'mesh' else 'test_tube_rack'
+    def make_rack(name, pose):
+        if len(pose) != 6 or not all(math.isfinite(float(v)) for v in pose):
+            raise ValueError('Each rack pose must contain six finite XYZ/RPY values')
+        return Node(
+            package='ros_gz_sim', executable='create', output='screen',
+            name=f'spawn_{name}',
+            arguments=[
+                '-file', os.path.join(share, 'models', rack_model, 'model.sdf'),
+                '-name', name, '-allow_renaming', 'false',
+                '-x', str(table_x + pose[0]), '-y', str(table_y + pose[1]),
+                '-z', str(tabletop_z + pose[2]),
+                '-R', str(pose[3]), '-P', str(pose[4]), '-Y', str(pose[5]),
+            ],
+        )
+
+    rack = make_rack('test_tube_rack', rack_pose)
+    empty_rack = make_rack('test_tube_rack_empty', placements['empty_rack_pose'])
+    tubes = []
+    rack_world_pose = [table_x + rack_pose[0], table_y + rack_pose[1],
+                       tabletop_z + rack_pose[2], *rack_pose[3:]]
+    # Resolve the configured rack-relative poses before spawning each tube.
+    # No fixed joint is added: tubes remain dynamic after spawning.
+    names = {'test_tube_rack', 'test_tube_rack_empty', 'table'}
+    for tube in placements['test_tubes']:
+        pose = tube['pose']
+        if len(pose) != 6 or not all(math.isfinite(float(v)) for v in pose):
+            raise ValueError('Each test tube pose must contain six finite XYZ/RPY values')
+        world_pose = compose_poses(rack_world_pose, pose)
+        tube_sdf = build_tube_sdf(
+            os.path.join(share, 'models', 'test_tube', 'model.sdf'), tube, placements['colors'])
+        if tube['name'] in names:
+            raise ValueError(f"Duplicate or reserved object name: {tube['name']}")
+        names.add(tube['name'])
+        tubes.append(Node(
+            package='ros_gz_sim', executable='create', output='screen',
+            name=f"spawn_{tube['name']}",
+            arguments=[
+                '-string', tube_sdf,
+                '-name', tube['name'], '-allow_renaming', 'false',
+                '-x', str(world_pose[0]), '-y', str(world_pose[1]), '-z', str(world_pose[2]),
+                '-R', str(world_pose[3]), '-P', str(world_pose[4]), '-Y', str(world_pose[5]),
+            ],
+        ))
+    return [
+        RegisterEventHandler(OnProcessExit(target_action=rack, on_exit=after_success(tubes))),
+        rack,
+        empty_rack,
+    ]
+
+
+def generate_launch_description():
+    share = FindPackageShare('kinova_gen3_lite_description')
+    controllers = PathJoinSubstitution([share, 'config', 'ros2_controllers.yaml'])
+    description = ParameterValue(Command([
+        FindExecutable(name='xacro'), ' ',
+        PathJoinSubstitution([share, 'urdf', LaunchConfiguration('description_file')]),
+        ' sim_gazebo:=true controllers_file:=', controllers,
+        ' ', LaunchConfiguration('xacro_args'),
+    ]), value_type=str)
+    spawn = Node(
+        package='ros_gz_sim', executable='create', output='screen',
+        arguments=['-topic', '/robot_description', '-name', 'gen3_lite',
+                   '-allow_renaming', 'false'],
+    )
+    table = Node(
+        package='ros_gz_sim', executable='create', output='screen',
+        name='spawn_table',
+        condition=IfCondition(LaunchConfiguration('spawn_table')),
+        arguments=[
+            '-file', PathJoinSubstitution([share, 'models', 'table', 'model.sdf']),
+            '-name', 'table', '-allow_renaming', 'false',
+            '-x', LaunchConfiguration('table_x'),
+            '-y', LaunchConfiguration('table_y'),
+            '-z', LaunchConfiguration('table_z'),
+        ],
+    )
+
+    def spawner(name):
+        return Node(
+            package='controller_manager', executable='spawner', output='screen',
+            arguments=[name, '-c', '/controller_manager',
+                       '--controller-manager-timeout', '120'],
+        )
+
+    joint_states = spawner('joint_state_broadcaster')
+    arm = spawner('joint_trajectory_controller')
+    gripper = spawner('gen3_lite_2f_gripper_controller')
+    return LaunchDescription([
+        DeclareLaunchArgument('description_file', default_value='gen3_lite.urdf.xacro'),
+        DeclareLaunchArgument('xacro_args', default_value=''),
+        DeclareLaunchArgument('rviz_config', default_value='gen3_lite.rviz'),
+        DeclareLaunchArgument(
+            'objects_config', default_value=PathJoinSubstitution([share, 'config', 'tabletop_objects.yaml']),
+            description='YAML file containing rack poses, tube poses, and named colors.',
+        ),
+        DeclareLaunchArgument('rack_collision', default_value='simplified',
+                              choices=['simplified', 'mesh'],
+                              description='Simplified rack physics or the previous detailed mesh collisions.'),
+        DeclareLaunchArgument('spawn_table', default_value='true',
+                              description='Spawn the custom table.stl model.'),
+        DeclareLaunchArgument('spawn_table_objects', default_value='true',
+                              description='Spawn two fixed racks and four tubes after the table is ready.'),
+        DeclareLaunchArgument('table_x', default_value='0.50'),
+        DeclareLaunchArgument('table_y', default_value='0.0'),
+        DeclareLaunchArgument('table_z', default_value='0.0',
+                              description='Height of the table feet above the world origin.'),
+        DeclareLaunchArgument('tabletop_height', default_value='0.7654',
+                              description='Tabletop height above table origin, used to place the racks.'),
+        DeclareLaunchArgument(
+            'gz_args',
+            default_value='-r -v 3 empty.sdf --physics-engine gz-physics-bullet-featherstone-plugin',
+            description='Gazebo arguments; add -s for server only.',
+        ),
+        DeclareLaunchArgument('rviz', default_value='true', description='Also start RViz.'),
+        # package://kortex_description/... resolves from its containing share directory.
+        AppendEnvironmentVariable(
+            'GZ_SIM_RESOURCE_PATH',
+            os.path.dirname(get_package_share_directory('kortex_description')),
+        ),
+        AppendEnvironmentVariable(
+            'GZ_SIM_RESOURCE_PATH',
+            os.path.dirname(get_package_share_directory('kinova_gen3_lite_description')),
+        ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(PathJoinSubstitution([
+                FindPackageShare('ros_gz_sim'), 'launch', 'gz_sim.launch.py',
+            ])),
+            launch_arguments={'gz_args': LaunchConfiguration('gz_args')}.items(),
+        ),
+        Node(
+            package='ros_gz_bridge', executable='parameter_bridge', output='screen',
+            arguments=['/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock'],
+        ),
+        Node(
+            package='robot_state_publisher', executable='robot_state_publisher',
+            parameters=[{'robot_description': description, 'use_sim_time': True}],
+            output='screen',
+        ),
+        RegisterEventHandler(OnProcessExit(
+            target_action=spawn, on_exit=after_success([table, joint_states]),
+        )),
+        RegisterEventHandler(OnProcessExit(
+            target_action=table, on_exit=after_success([
+                OpaqueFunction(
+                    function=spawn_tabletop_models,
+                    condition=IfCondition(LaunchConfiguration('spawn_table_objects')),
+                ),
+            ]),
+        )),
+        RegisterEventHandler(OnProcessExit(
+            target_action=joint_states, on_exit=after_success([arm]),
+        )),
+        RegisterEventHandler(OnProcessExit(
+            target_action=arm, on_exit=after_success([gripper]),
+        )),
+        RegisterEventHandler(OnProcessExit(
+            target_action=gripper, on_exit=after_success([]),
+        )),
+        spawn,
+        Node(
+            package='rviz2', executable='rviz2',
+            arguments=['-d', PathJoinSubstitution([share, 'rviz', LaunchConfiguration('rviz_config')])],
+            parameters=[{'use_sim_time': True}],
+            condition=IfCondition(LaunchConfiguration('rviz')),
+        ),
+    ])
