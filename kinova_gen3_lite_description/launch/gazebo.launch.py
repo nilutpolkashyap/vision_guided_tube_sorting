@@ -85,6 +85,60 @@ def build_tube_sdf(model_file, tube, colors):
     return ET.tostring(root, encoding='unicode')
 
 
+def build_rack_sdf(model_file, name, markers, role):
+    """Add a distinct textured marker and backing plate to a rack instance."""
+    root = ET.parse(model_file).getroot()
+    model = root.find('model')
+    model.set('name', name)
+    if not markers.get('enabled', False):
+        return ET.tostring(root, encoding='unicode')
+    if markers.get('dictionary') != 'DICT_4X4_50':
+        raise ValueError('Bundled marker textures use DICT_4X4_50')
+    ids = [markers[key]['id'] for key in ['source', 'destination']]
+    if any(type(value) is not int or value not in [0, 1] for value in ids) or ids[0] == ids[1]:
+        raise ValueError('Rack marker IDs must be distinct; bundled IDs are 0 and 1')
+    length = float(markers['marker_length'])
+    if not math.isfinite(length) or length <= 0:
+        raise ValueError('marker_length must be finite and positive')
+    config = markers[role]
+    pose = config['pose']
+    if len(pose) != 6 or not all(math.isfinite(float(v)) for v in pose):
+        raise ValueError('Marker pose must contain six finite XYZ/RPY values')
+    # The black square occupies 6/8 of the image; the rest is a white margin.
+    board_size = length * 8 / 6
+    backing_pose = compose_poses(pose, [0, 0, -0.0011, 0, 0, 0])
+    link = model.find('link')
+
+    def set_pose(element, values):
+        ET.SubElement(element, 'pose').text = ' '.join(str(v) for v in values)
+
+    # The print is 0.1 mm above the backing face to avoid z-fighting.
+    for kind in ['visual', 'collision']:
+        board = ET.SubElement(link, kind, {'name': f'aruco_backing_{kind}'})
+        set_pose(board, backing_pose)
+        box = ET.SubElement(ET.SubElement(board, 'geometry'), 'box')
+        ET.SubElement(box, 'size').text = f'{board_size} {board_size} 0.002'
+        if kind == 'visual':
+            material = ET.SubElement(board, 'material')
+            ET.SubElement(material, 'ambient').text = '1 1 1 1'
+            ET.SubElement(material, 'diffuse').text = '1 1 1 1'
+    printed = ET.SubElement(link, 'visual', {'name': 'aruco_print'})
+    set_pose(printed, pose)
+    plane = ET.SubElement(ET.SubElement(printed, 'geometry'), 'plane')
+    ET.SubElement(plane, 'normal').text = '0 0 1'
+    ET.SubElement(plane, 'size').text = f'{board_size} {board_size}'
+    material = ET.SubElement(printed, 'material')
+    ET.SubElement(material, 'ambient').text = '1 1 1 1'
+    ET.SubElement(material, 'diffuse').text = '1 1 1 1'
+    metal = ET.SubElement(ET.SubElement(material, 'pbr'), 'metal')
+    ET.SubElement(metal, 'albedo_map').text = (
+        'package://kinova_gen3_lite_description/models/markers/textures/'
+        f"aruco_4x4_50_{config['id']}.png")
+    ET.SubElement(metal, 'metalness').text = '0'
+    ET.SubElement(metal, 'roughness').text = '1'
+    return ET.tostring(root, encoding='unicode')
+
+
 def spawn_tabletop_models(context):
     """Insert full and empty fixed racks, with four tubes in the first rack."""
     table_x = float(LaunchConfiguration('table_x').perform(context))
@@ -97,14 +151,16 @@ def spawn_tabletop_models(context):
     rack_pose = placements['rack_pose']
     rack_collision = LaunchConfiguration('rack_collision').perform(context)
     rack_model = 'test_tube_rack_mesh' if rack_collision == 'mesh' else 'test_tube_rack'
-    def make_rack(name, pose):
+    markers = placements.get('aruco_markers', {'enabled': False})
+    def make_rack(name, pose, role):
         if len(pose) != 6 or not all(math.isfinite(float(v)) for v in pose):
             raise ValueError('Each rack pose must contain six finite XYZ/RPY values')
         return Node(
             package='ros_gz_sim', executable='create', output='screen',
             name=f'spawn_{name}',
             arguments=[
-                '-file', os.path.join(share, 'models', rack_model, 'model.sdf'),
+                '-string', build_rack_sdf(
+                    os.path.join(share, 'models', rack_model, 'model.sdf'), name, markers, role),
                 '-name', name, '-allow_renaming', 'false',
                 '-x', str(table_x + pose[0]), '-y', str(table_y + pose[1]),
                 '-z', str(tabletop_z + pose[2]),
@@ -112,8 +168,8 @@ def spawn_tabletop_models(context):
             ],
         )
 
-    rack = make_rack('test_tube_rack', rack_pose)
-    empty_rack = make_rack('test_tube_rack_empty', placements['empty_rack_pose'])
+    rack = make_rack('test_tube_rack', rack_pose, 'source')
+    empty_rack = make_rack('test_tube_rack_empty', placements['empty_rack_pose'], 'destination')
     tubes = []
     rack_world_pose = [table_x + rack_pose[0], table_y + rack_pose[1],
                        tabletop_z + rack_pose[2], *rack_pose[3:]]

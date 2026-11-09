@@ -11,7 +11,7 @@ from launch_ros.substitutions import FindPackageShare
 def generate_launch_description():
     share = FindPackageShare('kinova_gen3_lite_description')
     return LaunchDescription([
-        DeclareLaunchArgument('rviz', default_value='true'),
+        DeclareLaunchArgument('rviz', default_value='false'),
         DeclareLaunchArgument(
             'objects_config', default_value=PathJoinSubstitution([share, 'config', 'tabletop_objects.yaml']),
         ),

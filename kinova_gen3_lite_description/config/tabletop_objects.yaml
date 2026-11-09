@@ -17,6 +17,21 @@ rack_pose: [-0.05, 0.08, 0.0, 0.0, 0.0, 0.0]
 # table/base positions it is as far from the arm base as the full rack.
 empty_rack_pose: [-0.05, -0.08, 0.0, 0.0, 0.0, 0.0]
 
+# Markers are attached to each rack and follow its pose. Only IDs 0 and 1 are
+# bundled; keep the two IDs different. Poses locate the printed square's center
+# relative to the rack bottom. Markers are centered on the near short end face
+# (the width face at -X), pointing outward towards -X. Rack size: 205x123x78 mm.
+aruco_markers:
+  enabled: true
+  dictionary: DICT_4X4_50
+  marker_length: 0.04  # Outer BLACK square, excluding white margin (metres).
+  source:
+    id: 0
+    pose: [-0.1026, 0.0, 0.039, 1.5707963267948966, 0.0, -1.5707963267948966]
+  destination:
+    id: 1
+    pose: [-0.1026, 0.0, 0.039, 1.5707963267948966, 0.0, -1.5707963267948966]
+
 # Tube origins are their bottom centers. Positions are relative to rack origin
 # and rotate with rack_pose. Adjust these poses to align with your rack holes.
 # New rack: 5 columns x 3 rows on a 0.041 m pitch.
