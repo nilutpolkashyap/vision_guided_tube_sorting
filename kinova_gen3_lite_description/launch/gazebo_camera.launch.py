@@ -2,6 +2,7 @@
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
@@ -12,6 +13,11 @@ def generate_launch_description():
     share = FindPackageShare('kinova_gen3_lite_description')
     return LaunchDescription([
         DeclareLaunchArgument('rviz', default_value='false'),
+        DeclareLaunchArgument('scanner_camera', default_value='true',
+                              description='Add the fixed RGB inspection camera.'),
+        DeclareLaunchArgument('scanner_config', default_value=PathJoinSubstitution([
+            share, 'config', 'scanner_camera.yaml',
+        ])),
         DeclareLaunchArgument(
             'objects_config', default_value=PathJoinSubstitution([share, 'config', 'tabletop_objects.yaml']),
         ),
@@ -35,6 +41,13 @@ def generate_launch_description():
                 'objects_config': LaunchConfiguration('objects_config'),
             }.items(),
         ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(PathJoinSubstitution([
+                share, 'launch', 'scanner_camera.launch.py',
+            ])),
+            condition=IfCondition(LaunchConfiguration('scanner_camera')),
+            launch_arguments={'scanner_config': LaunchConfiguration('scanner_config')}.items(),
+        ),
         Node(
             package='ros_gz_bridge', executable='parameter_bridge',
             name='d405_bridge', output='screen',
@@ -43,9 +56,7 @@ def generate_launch_description():
                 'use_sim_time': True,
             }],
         ),
-        # Harmonic's rendered XYZ is camera-local (+X forward), although its
-        # RGB-D sensor may label points with optical_frame_id. Correct the
-        # cloud header separately; image/CameraInfo headers must remain optical.
+
         Node(
             package='ros_gz_bridge', executable='parameter_bridge',
             name='d405_cloud_bridge', output='screen',

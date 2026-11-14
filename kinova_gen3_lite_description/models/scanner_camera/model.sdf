@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <model name="scanner_camera">
+    <static>true</static>
+    <!-- Front lens centre; launch overrides pose and sensor settings from YAML. -->
+    <pose>0.30 -0.35 1.02 0 0 1.5707963267948966</pose>
+    <link name="scanner_camera_link">
+      <visual name="housing">
+        <pose>-0.035 0 0 0 0 0</pose>
+        <geometry><box><size>0.05 0.06 0.05</size></box></geometry>
+        <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+      </visual>
+      <collision name="housing">
+        <pose>-0.035 0 0 0 0 0</pose>
+        <geometry><box><size>0.05 0.06 0.05</size></box></geometry>
+      </collision>
+      <visual name="lens">
+        <pose>-0.005 0 0 0 1.5707963267948966 0</pose>
+        <geometry><cylinder><radius>0.012</radius><length>0.01</length></cylinder></geometry>
+        <material><ambient>0.02 0.05 0.08 1</ambient><diffuse>0.02 0.05 0.08 1</diffuse></material>
+      </visual>
+      <collision name="lens">
+        <pose>-0.005 0 0 0 1.5707963267948966 0</pose>
+        <geometry><cylinder><radius>0.012</radius><length>0.01</length></cylinder></geometry>
+      </collision>
+      <sensor name="scanner_rgb" type="camera">
+        <always_on>true</always_on>
+        <update_rate>15</update_rate>
+        <!-- Plain camera sensors publish directly to this topic; unlike RGB-D sensors they do not append /image to a topic prefix. -->
+        <topic>/scanner_camera/image</topic>
+        <gz_frame_id>scanner_camera_optical_frame</gz_frame_id>
+        <camera>
+          <camera_info_topic>/scanner_camera/camera_info</camera_info_topic>
+          <optical_frame_id>scanner_camera_optical_frame</optical_frame_id>
+          <horizontal_fov>0.7853981633974483</horizontal_fov>
+          <image><width>1280</width><height>720</height><format>R8G8B8</format></image>
+          <clip><near>0.03</near><far>1.0</far></clip>
+        </camera>
+      </sensor>
+    </link>
+  </model>
+</sdf>

@@ -82,6 +82,33 @@ def build_tube_sdf(model_file, tube, colors):
             if element is None:
                 element = ET.SubElement(material, channel)
             element.text = ' '.join(str(value) for value in values)
+    barcode = tube.get('barcode', {})
+    if barcode and barcode.get('enabled', True):
+        payload = barcode['id']
+        if not isinstance(payload, str) or re.fullmatch(r'(?:[0-9]{2}){1,16}', payload) is None:
+            raise ValueError('Barcode ID must be a quoted, even-length numeric string (2–32 digits)')
+        texture = f'code128_{payload}.png'
+        texture_file = os.path.join(os.path.dirname(model_file), '..', 'barcodes', 'textures', texture)
+        if not os.path.isfile(texture_file):
+            raise ValueError(f'Missing barcode texture {texture}; run scripts/generate_tube_barcodes.py')
+        height, yaw = float(barcode.get('z', 0.09)), float(barcode.get('yaw', -math.pi/2))
+        if not math.isfinite(height) or not math.isfinite(yaw) or not 0.02 <= height <= 0.12:
+            raise ValueError('Barcode centre z must be 0.02–0.12 m above tube bottom; yaw must be finite')
+        # Same rigid body as the tube; no added collisions, joints, or inertia.
+        visual = ET.SubElement(root.find('model/link'), 'visual', {'name': 'barcode_label'})
+        ET.SubElement(visual, 'pose').text = f'0 0 {height} 0 0 {yaw}'
+        ET.SubElement(visual, 'cast_shadows').text = 'false'
+        mesh = ET.SubElement(ET.SubElement(visual, 'geometry'), 'mesh')
+        ET.SubElement(mesh, 'uri').text = (
+            'package://kinova_gen3_lite_description/models/barcodes/curved_label.dae')
+        material = ET.SubElement(visual, 'material')
+        ET.SubElement(material, 'ambient').text = '1 1 1 1'
+        ET.SubElement(material, 'diffuse').text = '1 1 1 1'
+        metal = ET.SubElement(ET.SubElement(material, 'pbr'), 'metal')
+        ET.SubElement(metal, 'albedo_map').text = (
+            f'package://kinova_gen3_lite_description/models/barcodes/textures/{texture}')
+        ET.SubElement(metal, 'metalness').text = '0'
+        ET.SubElement(metal, 'roughness').text = '1'
     return ET.tostring(root, encoding='unicode')
 
 
