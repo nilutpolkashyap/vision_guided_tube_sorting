@@ -32,3 +32,9 @@ rosdep install --from-paths src --ignore-src --rosdistro jazzy -r -y
 colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
 source install/setup.bash
 ```
+
+To launch Gazebo simulation with Moveit2 
+
+```bash
+ros2 launch kinova_gen3_lite_bringup sim_moveit.launch.py
+```
