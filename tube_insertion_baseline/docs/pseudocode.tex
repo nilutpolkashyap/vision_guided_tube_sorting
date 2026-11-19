@@ -1,0 +1,130 @@
+% Perception-driven tube insertion -- algorithms (compile with pdflatex; e.g. Overleaf).
+\documentclass[10pt]{article}
+\usepackage[margin=2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{algorithm}
+\usepackage[noend]{algpseudocode}
+\algnewcommand{\LineComment}[1]{\State \(\triangleright\) \textit{#1}}
+\newcommand{\B}{\mathcal{B}}
+\newcommand{\W}{\mathcal{W}}
+\newcommand{\C}{\mathcal{C}}
+\newcommand{\R}{\mathcal{R}}
+\newcommand{\M}{\mathcal{M}}
+\newcommand{\Tf}[2]{T^{#1}_{#2}}
+
+\begin{document}
+\section*{Notation}
+$\B$: robot base frame (z up, table top at $z{=}0$); $\W$: planning frame;
+$\C$: camera optical frame; $\R_k,\M_k$: rack $k$ and its ArUco marker;
+$\Tf{A}{B}$: pose of $B$ in $A$; $\mathbf{c}_{ij}$: centre of cell $(i,j)$ in $\R$;
+$z_f{=}6$\,mm, $z_r{=}78$\,mm: cell floor and rim; $\Tf{\R}{\M}$, $h_m{=}39$\,mm, $s{=}40$\,mm:
+marker mounting, centre height and side; $K,\mathbf d$: camera intrinsics;
+$\mathbf g$: nominal grasp (tube bottom 122\,mm along tool $z$);
+$(x_k,y_k,\psi_k)$: planar rack pose in $\B$;
+$\mathbf q,\mathbf q_0$: arm joint configuration and current configuration, joint limits $\pm\bar q_j$.
+
+\begin{algorithm}[h]
+\caption{Random destination-rack placement (simulation only; default is the fixed pose $(0.31,-0.13,0^\circ)$, checked by the same test)}
+\begin{algorithmic}[1]
+\Require rack model, placed racks $P$; $r_{\min}{=}0.22$, $r_{\max}{=}0.44$\,m, $\beta_{\max}{=}90^\circ$, $\alpha_{\max}{=}30^\circ$, margin $3$\,cm
+\Ensure planar pose $(x,y,\psi)$ in $\B$
+\Loop
+  \State $r \gets \sqrt{\mathcal U(r_{\min}^2, r_{\max}^2)}$;\; $\beta \gets \mathcal U(-\beta_{\max},\beta_{\max})$;\; $(x,y)\gets r(\cos\beta,\sin\beta)$
+  \State $\psi \gets \beta + \mathcal U(-\alpha_{\max},\alpha_{\max})$ \Comment{marker faces the base}
+  \If{all cell centres within $[r_{\min},r_{\max}]$ \textbf{and} marker angle $\le\alpha_{\max}$ \textbf{and} no overlap with $P$}
+     \State \Return $(x,y,\psi)$
+  \EndIf
+\EndLoop
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[h]
+\caption{Rack pose from one image}
+\begin{algorithmic}[1]
+\Require image $I$ at time $t$, $K,\mathbf d$, $\Tf{\B}{\C}(t)$ from forward kinematics, marker models
+\Ensure planar rack estimates $\{(x_k,y_k,\psi_k)\}$
+\ForAll{detected markers $(k, \mathbf u_{1..4})$} \Comment{AprilTag corner refinement}
+  \State $\{(\Tf{\C}{\M,a}, e_a)\}_{a=1,2} \gets \textsc{IppeSquare}(\mathbf u_{1..4}, s, K, \mathbf d)$
+  \State $\Tf{\B}{\M} \gets \arg\min_{a:\,e_a \le \max(2,\,3\min e)} \big|\arcsin n_z(\Tf{\B}{\C}\Tf{\C}{\M,a})\big|$ \Comment{upright prior}
+  \State $\mathbf u_c \gets$ intersection of the diagonals;\; $\boldsymbol\rho \gets R^{\B}_{\C} K^{-1}[\mathbf u_c;1]$;\; $\mathbf o \gets \mathbf t^{\B}_{\C}$
+  \If{$\rho_z > -0.17$} \textbf{continue} \Comment{ray too flat}
+  \EndIf
+  \State $\mathbf p \gets \mathbf o + \frac{h_m - o_z}{\rho_z}\boldsymbol\rho$ \Comment{position from the known marker height}
+  \State $\Tf{\B}{\R} \gets (\mathbf p, R^{\B}_{\M})\,(\Tf{\R}{\M})^{-1}$;\; $(x_k,y_k)\gets \mathbf t_{xy}$;\; $\psi_k \gets \operatorname{atan2}(R_{21},R_{11})$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[h]
+\caption{Active rack localisation}
+\begin{algorithmic}[1]
+\Require wanted marker ids $\mathcal K$
+\State $O\gets\emptyset$
+\ForAll{$\beta \in \{-70^\circ,-35^\circ,0^\circ,35^\circ,70^\circ\}$}
+  \State \textsc{MoveCamera}$\big(\{\textsc{LookAt}((0.12\cos\beta, 0.12\sin\beta, 0.30),\,(0.30\cos\beta,0.30\sin\beta,0),\,\phi) : \phi\in\Phi\}\big)$
+  \State $O \gets O \cup$ Alg.~2 on 2 frames; \textbf{break} if all $\mathcal K$ seen
+\EndFor
+\State $\hat E \gets \textsc{Fuse}(O)$; add $\hat E$ to the planning scene
+\ForAll{$k \in \hat E$}
+  \State for close positions $\mathbf e = \mathbf m + d(\cos\varepsilon\,R_z(\gamma)\mathbf n + \sin\varepsilon\,\hat{\mathbf z})$ in preference order: \textsc{MoveCamera}$(\{\textsc{LookAt}(\mathbf e,\mathbf m,\phi)\}_{\phi\in\Phi})$ until one succeeds and sees $k$
+  \State $E_k \gets \textsc{Fuse}(\text{Alg.~2 on 5 frames})$, or $\hat E_k$ if none
+\EndFor
+\State \Return $E$ \Comment{\textsc{Fuse}: median $x,y$; circular mean $\psi$}
+\Statex
+\Function{MoveCamera}{$V$} \Comment{one camera position at every roll $\phi\in\Phi=\{0^\circ,\pm90^\circ,180^\circ\}$}
+  \State $A \gets \{\textsc{NearestIK}(T\,(\Tf{\mathcal T}{\C})^{-1}) : T \in V\}$ (solutions that exist); \textbf{fail} if $A=\emptyset$
+  \State \textsc{MoveJoints}$\big(\arg\min_{\mathbf q\in A}\|\mathbf q-\mathbf q_0\|_1\big)$ \Comment{image rotation is irrelevant; wrist flips are not}
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[h]
+\caption{Slot memory}
+\begin{algorithmic}[1]
+\ForAll{destination racks $k$ found}
+  \State $S_k \gets \{((x_k,y_k) + R_z(\psi_k)\mathbf c_{ij},\, z_f)\}$ sorted farthest-first from the base
+  \State keep cells with IK above (rim $+\,9$\,cm) and at depth, gripper yaw $\psi_k + 45^\circ$
+\EndFor
+\State \textsc{Reserve}: free$\to$reserved;\; \textsc{Commit}: $\to$filled;\; \textsc{Release}: $\to$free (front);\; \textsc{Block}: $\to$blocked
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[h]
+\caption{Sorting run with insertion}
+\begin{algorithmic}[1]
+\State $E \gets$ Alg.~3;\; scene $\gets$ table $\cup$ racks$(E)$;\; memory $\gets$ Alg.~4
+\State $\mathbf q_{home} \gets \textsc{ChooseHome}(\text{first, middle, last free cell})$ \Comment{Alg.~7; fixed for the run}
+\ForAll{tubes $\tau$}
+  \State \textsc{MoveJoints}$(\mathbf q_{home})$;\; \textsc{HoldAtHome}$(\tau)$;\; $k \gets \text{route}(\textsc{ReadBarcode}(\tau))$;\; $s \gets$ memory.\textsc{Reserve}$(k)$
+  \State $h \gets 65$\,mm \textbf{if} a neighbour of $s$ is filled \textbf{else} $4$\,mm \Comment{fingers stay above neighbours}
+  \State $q \gets \textsc{TopDown}(\psi_k + 45^\circ)$;\; $\textsc{Tool}(\mathbf b) := \mathbf b - R(q)\mathbf g$
+  \State \textsc{MoveFree}$(\textsc{Tool}(s_{xy}, z_{\text{rim}}{+}0.09))$ (Alg.~7);\; \textsc{MoveLinear}$(\textsc{Tool}(s_{xy}, z_{\text{rim}}{+}0.01))$
+  \State \textsc{MoveLinear}$(\textsc{Tool}(s_{xy}, s_z{+}h), v{=}3\,\text{cm/s})$ \Comment{no collision check}
+  \State release (fingers unchanged); \textsc{MoveLinear}(up $8$\,cm)
+  \State on success: \textsc{Commit}$(s)$, add $\tau$ to the scene; on failure: \textsc{Block} or \textsc{Release} by phase
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+\begin{algorithm}[h]
+\caption{Free-space motion}
+\begin{algorithmic}[1]
+\Function{NearestIK}{$T$} \Comment{margin $\mu = 0.3$\,rad}
+  \State $S \gets$ collision-free KDL solutions from 12 seeds: $\mathbf q_0$, $\mathbf q_0+\mathcal N(0,0.3^2)$, uniform random
+  \State \textbf{fail} if $S=\emptyset$;\; $S' \gets \{\mathbf q\in S : \min_j(\bar q_j-|q_j|)\ge\mu\}$
+  \State \Return $\arg\min_{\mathbf q\in S'}\|\mathbf q-\mathbf q_0\|_1$ \textbf{if} $S'\neq\emptyset$ \textbf{else} $\arg\max_{\mathbf q\in S}\min_j(\bar q_j-|q_j|)$
+\EndFunction
+\Function{MoveJoints}{$\mathbf Q$}
+  \State $\pi \gets \textsc{PilzPTP}(\mathbf q_0\to\mathbf Q)$ \Comment{straight line in joint space, synchronised}
+  \If{$\pi$ is not collision-free}
+    \State $\pi \gets \textsc{RRTConnect}(\mathbf q_0\to\mathbf Q)$ \Comment{OMPL fallback}
+  \EndIf
+  \State execute $\pi$ \Comment{execution failures are reported, not re-planned}
+\EndFunction
+\State \textsc{MoveFree}$(T) := \textsc{MoveJoints}(\textsc{NearestIK}(T))$
+\Function{ChooseHome}{$c_1..c_m$}
+  \State $H \gets$ IK solutions of the home pose with margin $\ge\mu$;\; $A_i \gets$ same, tool above cell $c_i$
+  \State \Return $\arg\min_{\mathbf h\in H}\sum_i \min_{\mathbf a\in A_i}\|\mathbf h-\mathbf a\|_1$ \Comment{same arm branch as the insertions}
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+\end{document}

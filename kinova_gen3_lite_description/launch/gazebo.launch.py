@@ -10,7 +10,7 @@ import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
-    AppendEnvironmentVariable, DeclareLaunchArgument, EmitEvent,
+    AppendEnvironmentVariable, DeclareLaunchArgument, EmitEvent, ExecuteProcess, TimerAction,
     IncludeLaunchDescription, OpaqueFunction, RegisterEventHandler,
 )
 from launch.conditions import IfCondition
@@ -82,6 +82,15 @@ def build_tube_sdf(model_file, tube, colors):
             if element is None:
                 element = ET.SubElement(material, channel)
             element.text = ' '.join(str(value) for value in values)
+    # Publish the tube's world pose on /model/<name>/pose (bridged to ROS as
+    # geometry_msgs/PoseStamped). Ground truth for grasping and success checks.
+    publisher = ET.SubElement(root.find('model'), 'plugin', {
+        'filename': 'gz-sim-pose-publisher-system', 'name': 'gz::sim::systems::PosePublisher'})
+    for key, value in [('publish_link_pose', 'false'), ('publish_visual_pose', 'false'),
+                       ('publish_collision_pose', 'false'), ('publish_sensor_pose', 'false'),
+                       ('publish_nested_model_pose', 'false'), ('publish_model_pose', 'true'),
+                       ('use_pose_vector_msg', 'false'), ('update_frequency', '50')]:
+        ET.SubElement(publisher, key).text = value
     barcode = tube.get('barcode', {})
     if barcode and barcode.get('enabled', True):
         payload = barcode['id']
@@ -213,7 +222,7 @@ def spawn_tabletop_models(context):
         if tube['name'] in names:
             raise ValueError(f"Duplicate or reserved object name: {tube['name']}")
         names.add(tube['name'])
-        tubes.append(Node(
+        spawn_tube = Node(
             package='ros_gz_sim', executable='create', output='screen',
             name=f"spawn_{tube['name']}",
             arguments=[
@@ -222,11 +231,40 @@ def spawn_tabletop_models(context):
                 '-x', str(world_pose[0]), '-y', str(world_pose[1]), '-z', str(world_pose[2]),
                 '-R', str(world_pose[3]), '-P', str(world_pose[4]), '-Y', str(world_pose[5]),
             ],
-        ))
+        )
+        # The gripper's DetachableJoint (urdf/tube_grasp.xacro) welds each tube as
+        # soon as it appears; release it so the sim starts with free tubes. Repeat
+        # the publish in case gz-transport discovery is still in progress.
+        detach_topic = f"/tube_grasp/{tube['name']}/detach"
+        release = ExecuteProcess(
+            cmd=['bash', '-c', 'for i in 1 2 3; do gz topic -t ' + detach_topic +
+                 " -m gz.msgs.Empty -p ' '; sleep 0.5; done"],
+            output='log',
+        )
+        tubes += [
+            RegisterEventHandler(OnProcessExit(target_action=spawn_tube, on_exit=after_success([
+                TimerAction(period=2.0, actions=[release]),
+            ]))),
+            spawn_tube,
+        ]
+    # Tube grasp (DetachableJoint) control topics and ground-truth tube poses.
+    # See urdf/tube_grasp.xacro and the PosePublisher added in build_tube_sdf.
+    bridge_args = []
+    for tube in placements['test_tubes']:
+        topic = f"/tube_grasp/{tube['name']}"
+        bridge_args += [f'{topic}/attach@std_msgs/msg/Empty]gz.msgs.Empty',
+                        f'{topic}/detach@std_msgs/msg/Empty]gz.msgs.Empty',
+                        f'{topic}/state@std_msgs/msg/String[gz.msgs.StringMsg',
+                        f"/model/{tube['name']}/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose"]
+    grasp_bridge = Node(
+        package='ros_gz_bridge', executable='parameter_bridge', name='tube_grasp_bridge',
+        output='screen', arguments=bridge_args, parameters=[{'use_sim_time': True}],
+    )
     return [
         RegisterEventHandler(OnProcessExit(target_action=rack, on_exit=after_success(tubes))),
         rack,
         empty_rack,
+        grasp_bridge,
     ]
 
 
@@ -237,6 +275,7 @@ def generate_launch_description():
         FindExecutable(name='xacro'), ' ',
         PathJoinSubstitution([share, 'urdf', LaunchConfiguration('description_file')]),
         ' sim_gazebo:=true controllers_file:=', controllers,
+        ' objects_config:=', LaunchConfiguration('objects_config'),
         ' ', LaunchConfiguration('xacro_args'),
     ]), value_type=str)
     spawn = Node(
@@ -293,8 +332,7 @@ def generate_launch_description():
             default_value='-r -v 3 empty.sdf --physics-engine gz-physics-bullet-featherstone-plugin',
             description='Gazebo arguments; add -s for server only.',
         ),
-        DeclareLaunchArgument('rviz', default_value='true', description='Also start RViz.'),
-        # package://kortex_description/... resolves from its containing share directory.
+        DeclareLaunchArgument('rviz', default_value='true', description='Also start RViz.'),        # package://kortex_description/... resolves from its containing share directory.
         AppendEnvironmentVariable(
             'GZ_SIM_RESOURCE_PATH',
             os.path.dirname(get_package_share_directory('kortex_description')),
@@ -322,21 +360,22 @@ def generate_launch_description():
             target_action=spawn, on_exit=after_success([table, joint_states]),
         )),
         RegisterEventHandler(OnProcessExit(
-            target_action=table, on_exit=after_success([
-                OpaqueFunction(
-                    function=spawn_tabletop_models,
-                    condition=IfCondition(LaunchConfiguration('spawn_table_objects')),
-                ),
-            ]),
-        )),
-        RegisterEventHandler(OnProcessExit(
             target_action=joint_states, on_exit=after_success([arm]),
         )),
         RegisterEventHandler(OnProcessExit(
             target_action=arm, on_exit=after_success([gripper]),
         )),
+        # Racks and tubes are spawned only once all controllers are up. Models
+        # created while gz_ros2_control is still initialising inside the server
+        # exist in physics but are often never sent to the Gazebo GUI (missing
+        # from its entity tree and 3D view). The table is up long before this.
         RegisterEventHandler(OnProcessExit(
-            target_action=gripper, on_exit=after_success([]),
+            target_action=gripper, on_exit=after_success([
+                OpaqueFunction(
+                    function=spawn_tabletop_models,
+                    condition=IfCondition(LaunchConfiguration('spawn_table_objects')),
+                ),
+            ]),
         )),
         spawn,
         Node(

@@ -18,6 +18,14 @@ joint_trajectory_controller:
     constraints:
       goal_time: 1.0
       stopped_velocity_tolerance: 0.05
+      # Without per-joint goal tolerances the controller reports success even if
+      # the arm is blocked and never reaches the goal.
+      joint_1: {goal: 0.02}
+      joint_2: {goal: 0.02}
+      joint_3: {goal: 0.02}
+      joint_4: {goal: 0.02}
+      joint_5: {goal: 0.02}
+      joint_6: {goal: 0.02}
 
 gen3_lite_2f_gripper_controller:
   ros__parameters:

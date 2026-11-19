@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<!--
+  Simulated tube grasp: one Gazebo DetachableJoint per tube in the objects YAML.
+
+  Each joint welds the tube's `body` link to the gripper at whatever relative
+  pose they have when "attach" is published, and removes the weld on "detach".
+  Gazebo topics (bridged to ROS 2 as std_msgs/Empty / std_msgs/String):
+    /tube_grasp/<tube>/attach   /tube_grasp/<tube>/detach   /tube_grasp/<tube>/state
+
+  NOTE: the plugin attaches as soon as it finds the child model, so every tube
+  starts welded in place. Publish "detach" for all tubes before moving the arm
+  (the tube_insertion_baseline node does this on startup).
+
+  parent_link is end_effector_link because URDF->SDF conversion lumps the fixed
+  gripper_base_link / tool_frame links into it.
+-->
+<robot xmlns:xacro="http://ros.org/wiki/xacro">
+  <xacro:macro name="tube_grasp_joints" params="tubes prefix">
+    <xacro:if value="${len(tubes) > 0}">
+      <xacro:property name="tube" value="${tubes[0]['name']}"/>
+      <gazebo>
+        <plugin filename="gz-sim-detachable-joint-system" name="gz::sim::systems::DetachableJoint">
+          <parent_link>${prefix}end_effector_link</parent_link>
+          <child_model>${tube}</child_model>
+          <child_link>body</child_link>
+          <attach_topic>/tube_grasp/${tube}/attach</attach_topic>
+          <detach_topic>/tube_grasp/${tube}/detach</detach_topic>
+          <output_topic>/tube_grasp/${tube}/state</output_topic>
+        </plugin>
+      </gazebo>
+      <xacro:tube_grasp_joints tubes="${tubes[1:]}" prefix="${prefix}"/>
+    </xacro:if>
+  </xacro:macro>
+</robot>

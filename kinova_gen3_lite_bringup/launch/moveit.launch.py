@@ -40,7 +40,11 @@ def launch_setup(context):
         .planning_scene_monitor(
             publish_robot_description=False, publish_robot_description_semantic=True,
         )
-        .planning_pipelines(pipelines=['ompl'])
+        # Pilz PTP (straight line in joint space) for free moves; OMPL as the
+        # fallback when that line collides. Pilz needs the Cartesian limits too.
+        .planning_pipelines(default_planning_pipeline='ompl',
+                            pipelines=['ompl', 'pilz_industrial_motion_planner'])
+        .pilz_cartesian_limits(file_path='config/pilz_cartesian_limits.yaml')
         .to_moveit_configs()
     )
     # The upstream SRDF names a different robot variant and accidentally lists
@@ -52,6 +56,10 @@ def launch_setup(context):
         end_effector.set('parent_group', 'arm')
     config.robot_description_semantic['robot_description_semantic'] = ET.tostring(
         semantic, encoding='unicode')
+    # The upstream 5 ms KDL timeout often fails on exact 6-DOF pose goals (IK
+    # requests, Cartesian paths). 50 ms is still fast enough for interactive use.
+    kinematics = config.robot_description_kinematics['robot_description_kinematics']['arm']
+    kinematics['kinematics_solver_timeout'] = 0.05
 
     parameters = config.to_dict()
     parameters.update({

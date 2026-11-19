@@ -1,0 +1,19 @@
+# Which destination rack each tube goes to. Racks are identified by the id of
+# the ArUco marker on them (aruco_markers in tabletop_objects.yaml).
+# The final setup has 1 input and 3 output racks; the sim currently has one of each.
+source_rack: 0
+destination_racks: [1]
+
+# Barcode (as read by the barcode scanner) -> destination rack marker id.
+barcode_to_rack:
+  '0001': 1
+  '0002': 1
+  '0003': 1
+  '0004': 1
+
+# Rack for barcodes not in the table; null = treat an unknown barcode as an error.
+default_rack: null
+
+# far_first: farthest cells from the robot first (never reach over placed tubes)
+# row_major: the rack's own (row, col) order
+fill_order: far_first
