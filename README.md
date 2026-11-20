@@ -38,3 +38,8 @@ To launch Gazebo simulation with Moveit2
 ```bash
 ros2 launch kinova_gen3_lite_bringup sim_moveit.launch.py
 ```
+
+## MuJoCo simulation (RL)
+
+A ROS-free MuJoCo version of the same scene, with a Gymnasium environment for RL, is in
+[`mujoco_sim/`](mujoco_sim/README.md).

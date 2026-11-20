@@ -1,0 +1,36 @@
+<mujoco model="tube_sorting">
+  <!-- Static part of the scene. Racks and tubes are added by tube_sorting/scene.py
+       so that the layout keeps coming from config/tabletop_objects.yaml. -->
+  <compiler angle="radian" eulerseq="XYZ" meshdir="../assets/meshes" autolimits="true"/>
+  <include file="gen3_lite.xml"/>
+
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="10"/>
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <global azimuth="160" elevation="-25" offwidth="1280" offheight="960"/>
+    <quality shadowsize="4096"/>
+  </visual>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3"
+             width="512" height="512" mark="edge" markrgb="0.8 0.8 0.8"/>
+    <material name="floor" texture="grid" texrepeat="1 1" texuniform="true" reflectance="0.1"/>
+    <material name="wood" rgba="0.62 0.36 0.16 1"/>
+    <mesh name="table" file="objects/table.stl" scale="0.001 0.001 0.001"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0.5 0 2.5" dir="0 0 -1" directional="true"/>
+    <geom name="floor" type="plane" size="0 0 0.05" material="floor"/>
+
+    <!-- Same placement as the Gazebo table: origin at (0.5, 0, 0), top surface at z = 0.7654. -->
+    <body name="table" pos="0.5 0 0">
+      <geom type="mesh" mesh="table" pos="0 0 0.715" euler="1.5707963267948966 0 0"
+            material="wood" contype="0" conaffinity="0" group="2"/>
+      <geom name="tabletop" type="box" pos="0 0 0.7404" size="1.0 0.5 0.025" group="3"/>
+    </body>
+
+    <camera name="overview" pos="1.45 -0.85 1.45" xyaxes="0.594 0.804 0 -0.311 0.230 0.922" fovy="45"/>
+  </worldbody>
+</mujoco>

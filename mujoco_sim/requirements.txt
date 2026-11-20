@@ -1,0 +1,6 @@
+mujoco>=3.2
+gymnasium>=1.0
+numpy
+pyyaml
+stable-baselines3>=2.3
+pillow
