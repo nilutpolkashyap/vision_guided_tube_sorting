@@ -82,10 +82,12 @@ def generate_launch_description():
             executable='static_transform_publisher',
             name='end_effector_to_camera',
             output='screen',
+            # Hand-eye calibration 2026-11-19 (rbe_vbm_test/tools/hand_eye_calibration.py,
+            # 17 samples, consistency mean 4.4 mm, max 8.5 mm).
             arguments=[
-                '--x', '-0.06430', '--y', '0.00378', '--z', '0.04607',
-                '--qx', '0.022083', '--qy', '-0.700712',
-                '--qz', '0.020913', '--qw', '0.712795',
+                '--x', '0.06020', '--y', '-0.00902', '--z', '0.05666',
+                '--qx', '0.707211', '--qy', '-0.010456',
+                '--qz', '0.706921', '--qw', '0.002608',
                 '--frame-id', 'end_effector_link',
                 '--child-frame-id', 'camera_link',
             ],
