@@ -4,3 +4,4 @@ numpy
 pyyaml
 stable-baselines3>=2.3
 pillow
+matplotlib

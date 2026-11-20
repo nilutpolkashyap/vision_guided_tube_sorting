@@ -40,19 +40,21 @@ class RewardTermLogger(BaseCallback):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--task', default='pick_place', choices=['pick_place', 'reach'])
     parser.add_argument('--steps', type=int, default=1_000_000)
     parser.add_argument('--target', default='test_tube_3',
                         help="tube to move; 'random' picks a new one every episode")
     parser.add_argument('--camera', action='store_true', help='add wrist RGB/depth to observations')
-    parser.add_argument('--out', default='runs/sac')
+    parser.add_argument('--out', default=None, help='default: runs/<task>')
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--buffer', type=int, default=None, help='replay buffer size')
     args = parser.parse_args()
 
     target = None if args.target == 'random' else args.target
-    env = Monitor(TubeSortEnv(use_camera=args.camera, target_tube=target))
-    out = Path(args.out)
+    out = Path(args.out or f'runs/{args.task}')
     out.mkdir(parents=True, exist_ok=True)
+    env = Monitor(TubeSortEnv(use_camera=args.camera, target_tube=target, task=args.task),
+                  filename=str(out), info_keywords=('success',))
 
     # Images make every transition ~80 kB, so keep the buffer small when the camera is on.
     buffer = args.buffer or (50_000 if args.camera else 1_000_000)

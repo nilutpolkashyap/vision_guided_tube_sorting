@@ -18,6 +18,9 @@ HOME = np.array([-0.11, -0.712, 0.801, 1.571, 1.629, -1.681])
 # Grasp the part of the tube that sticks out of the rack.
 GRASP_HEIGHT = 0.11
 
+# Episode length in steps for each task.
+TASKS = {'pick_place': 250, 'reach': 100}
+
 # D405 values from gen3_lite_d405.urdf.xacro.
 DEPTH_NEAR, DEPTH_FAR = 0.07, 0.5
 
@@ -26,14 +29,17 @@ class TubeSortEnv(gym.Env):
     metadata = {'render_modes': ['human', 'rgb_array'], 'render_fps': 25}
 
     def __init__(self, render_mode=None, use_camera=False, camera_size=(120, 160),
-                 target_tube=None, max_steps=250, frame_skip=20, action_scale=0.05,
-                 layout_path=None):
+                 target_tube=None, task='pick_place', max_steps=None, frame_skip=20,
+                 action_scale=0.05, layout_path=None):
         self.model = load_model(layout_path)
         self.data = mujoco.MjData(self.model)
         self.render_mode = render_mode
         self.use_camera = use_camera
         self.camera_size = camera_size
-        self.max_steps = max_steps
+        if task not in TASKS:
+            raise ValueError(f'Unknown task {task!r}, choose from {list(TASKS)}')
+        self.task = task
+        self.max_steps = max_steps or TASKS[task]
         self.frame_skip = frame_skip
         self.action_scale = action_scale
         self.dt = self.model.opt.timestep * frame_skip
@@ -104,8 +110,12 @@ class TubeSortEnv(gym.Env):
         self.steps += 1
 
         s = self._task_state()
-        reward, terms, success = rewards.compute(s, action)
-        terminated = success or self._tube_dropped()
+        if self.task == 'reach':
+            reward, terms, success = rewards.compute_reach(s, action)
+            terminated = self._tube_dropped()
+        else:
+            reward, terms, success = rewards.compute(s, action)
+            terminated = success or self._tube_dropped()
         truncated = self.steps >= self.max_steps
         info = {'success': success, 'target_tube': self.target, 'reward_terms': terms}
 
@@ -116,8 +126,8 @@ class TubeSortEnv(gym.Env):
     def render(self):
         if self.render_mode == 'human':
             if self._viewer is None:
-                import mujoco.viewer
-                self._viewer = mujoco.viewer.launch_passive(self.model, self.data)
+                from mujoco import viewer
+                self._viewer = viewer.launch_passive(self.model, self.data)
             self._viewer.sync()
         elif self.render_mode == 'rgb_array':
             if self._frame_renderer is None:

@@ -19,6 +19,7 @@ WEIGHTS = {
 # The tube stands with ~7 cm inside the rack, so it has to rise this much to clear the walls.
 LIFT_HEIGHT = 0.09
 SUCCESS_DIST = 0.015
+REACH_DIST = 0.02
 UPRIGHT_COS = np.cos(0.25)
 
 
@@ -64,3 +65,14 @@ def compute(s, action):
     penalties = {'action', 'tilt'}
     total = sum(-WEIGHTS[k] * v if k in penalties else WEIGHTS[k] * v for k, v in terms.items())
     return total, terms, placed
+
+
+def compute_reach(s, action):
+    """Reach-only task: get the tool to the grasp point without knocking anything over."""
+    dist = np.linalg.norm(s['grasp_point'] - s['tool_pos'])
+    terms = {
+        'reach': reach(s['tool_pos'], s['grasp_point']),
+        'action': float(np.square(action).mean()),
+    }
+    total = WEIGHTS['reach'] * terms['reach'] - WEIGHTS['action'] * terms['action']
+    return total, terms, dist < REACH_DIST
