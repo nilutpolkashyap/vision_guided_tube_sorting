@@ -49,3 +49,9 @@ qtcreator-*
 
 # Catkin custom files
 CATKIN_IGNORE
+
+# scripts/: runtime output (camera snapshots, per-setup robot state)
+__pycache__/
+scripts/snapshots/
+scripts/pregrasp_plan.json
+scripts/aruco_view_joints.json
