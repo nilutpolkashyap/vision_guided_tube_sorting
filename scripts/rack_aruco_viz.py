@@ -19,6 +19,7 @@ not measured. Replace them with ruler values.
 
     python3 rack_aruco_viz.py                 # needs the camera + robot TF running
     python3 rack_aruco_viz.py --no-collision  # do not add the rack to the planning scene
+    python3 rack_aruco_viz.py --marker-id 0   # the rack carries marker id 0 instead of 1
 """
 import argparse
 import os
@@ -326,8 +327,10 @@ class RackViz(Node):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--marker-id', type=int, default=MARKER['id'], help='ArUco id on the rack (DICT_4X4_50)')
     ap.add_argument('--no-collision', action='store_true', help='do not add the rack to the MoveIt planning scene')
     args = ap.parse_args()
+    MARKER['id'] = args.marker_id
     rclpy.init()
     node = RackViz(collision=not args.no_collision)
     ex = SingleThreadedExecutor()

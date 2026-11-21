@@ -55,3 +55,8 @@ __pycache__/
 scripts/snapshots/
 scripts/pregrasp_plan.json
 scripts/aruco_view_joints.json
+scripts/ibvs_debug/
+scripts/hand_eye_poses.json
+scripts/hand_eye_samples/
+scripts/hand_eye_result.txt
+kinova_gen3_lite_bringup/config/hand_eye.prev_*.yaml

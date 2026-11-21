@@ -424,6 +424,95 @@ def rack_cell_states(fit, drop_mask, K, depth=None, rgb=None, rack=RACK):
     return cells
 
 
+def pit_mask(depth, K, roi, params=HOLE):
+    """Depth "pits" (holes) inside ``roi`` (uint8 mask): (mask uint8 0/255, rim depth map),
+    or None if the ROI has too little depth.
+
+    A grey-level opening of the depth image with a square window wider than a hole fills
+    every pit up to its rim; drop = depth - opening is large only inside holes (see
+    find_holes()).
+    """
+    p = params
+    in_roi = roi > 0
+    valid = (depth > 0) & (depth < p['max_range'])
+    if (valid & in_roi).sum() < 100:
+        return None
+    d = depth.astype(np.float32).copy()
+    far = float(np.percentile(d[valid], 99)) + 0.05
+    d[~valid] = far if p['invalid_is_deep'] else 0.0
+    d = cv2.medianBlur(d, 5)
+    z_near = float(np.percentile(depth[valid & in_roi], 25))   # rack top: nearer surface in the ROI
+    win = max(5, int(round(K[0, 0] * p['rim_window'] / z_near)) | 1)        # odd, pixels
+    # Square window: OpenCV erodes/dilates a rectangle one row and one column at a time,
+    # ~40x faster than an ellipse of the same size (3 ms vs 110 ms at 79 px on a D405 frame).
+    se = cv2.getStructuringElement(cv2.MORPH_RECT, (win, win))
+    rim = cv2.morphologyEx(d, cv2.MORPH_OPEN, se)          # pits filled up to their rim
+    drop = d - rim
+    mask = ((drop > p['min_drop']) & (rim < p['max_range'])).astype(np.uint8) * 255
+    if not p['invalid_is_deep']:
+        mask[~valid] = 0
+    mask[~in_roi] = 0
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    return mask, rim
+
+
+def find_hole_near(rgb, depth, K, uv_pred, radius_px, params=HOLE, rack=RACK):
+    """Measure ONE hole near a predicted pixel (for visual servoing).
+
+    Colour decides the outline: the rack's top faces and walls are white, the opening (the
+    mesh bottom seen through it) is darker. Pixels below the 60th brightness percentile inside
+    a disc of ``radius_px`` around ``uv_pred``, opened 3x3, split into one region per cell; the
+    region containing (or nearest to) the prediction is the hole. Depth alone can't do this:
+    the 3 mm walls are smoothed away and neighbouring cells merge into one pit.
+    Depth gives the rim depth Z: the nearer surface (20th percentile) in a ring around the
+    region, i.e. the plate top, not the table beyond the rack edge.
+    Rejected if the region's size is more than 40 % off the CAD cut-out.
+    No CAD rack fit is used: this is a measurement, independent of the geometric prior.
+
+    Note: the region is the bottom seen through the opening; off-axis its centre is shifted
+    by parallax from the rim centre (consistent for a given view, a few mm).
+
+    Returns (hole or None, debug image BGR). hole: dict(u, v, z (rim depth, m), size_m,
+    area_px, source).
+    """
+    H, W = depth.shape
+    c0 = (int(round(uv_pred[0])), int(round(uv_pred[1])))
+    roi = np.zeros((H, W), np.uint8)
+    cv2.circle(roi, c0, int(radius_px), 255, -1)
+    dbg = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    cv2.circle(dbg, c0, int(radius_px), (0, 255, 255), 1)
+    cv2.drawMarker(dbg, c0, (0, 255, 255), cv2.MARKER_CROSS, 12, 1)
+    grey = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    vals = grey[roi > 0]
+    if len(vals) < 50:
+        return None, dbg
+    dark = ((grey < np.percentile(vals, 60)) & (roi > 0)).astype(np.uint8) * 255
+    dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    n, lab, stats, cents = cv2.connectedComponentsWithStats(dark)
+    if n <= 1:
+        return None, dbg
+    k = lab[min(max(c0[1], 0), H - 1), min(max(c0[0], 0), W - 1)]
+    if k == 0:
+        k = 1 + int(np.argmin(np.hypot(cents[1:, 0] - c0[0], cents[1:, 1] - c0[1])))
+    region = (lab == k).astype(np.uint8) * 255
+    u, v = cents[k]
+    ring = cv2.dilate(region, np.ones((15, 15), np.uint8)) & ~cv2.dilate(region, np.ones((5, 5), np.uint8))
+    zr = depth[(ring > 0) & (depth > 0)]
+    if len(zr) < 10:
+        return None, dbg
+    z = float(np.percentile(zr, 20))
+    area = float(stats[k, cv2.CC_STAT_AREA])
+    size_m = np.sqrt(area) * z / K[0, 0]
+    contours, _ = cv2.findContours(region, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(dbg, contours, -1, (255, 0, 255), 1)
+    if abs(size_m / rack['cutout'] - 1.0) > 0.40:
+        cv2.putText(dbg, f'rejected: {size_m * 1000:.0f} mm', (5, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 255), 1)
+        return None, dbg
+    cv2.drawMarker(dbg, (int(round(u)), int(round(v))), (0, 255, 0), cv2.MARKER_CROSS, 14, 1)
+    return {'u': float(u), 'v': float(v), 'z': z, 'size_m': float(size_m), 'area_px': area,
+            'source': 'rgb'}, dbg
+
+
 def find_holes(rgb, depth, K, params=HOLE, table_params=TABLE, prev_fit=None):
     """Find rack holes in one aligned RGB-D frame.
 
@@ -451,28 +540,11 @@ def find_holes(rgb, depth, K, params=HOLE, table_params=TABLE, prev_fit=None):
     p = params
     table, roi = segment_table(rgb, depth, K, table_params)
     debug = {'table': table, 'roi': roi, 'drop': np.zeros(depth.shape, np.uint8)}
-    in_roi = roi > 0
-    valid = (depth > 0) & (depth < p['max_range'])
-    if (valid & in_roi).sum() < 100:
+    pits = pit_mask(depth, K, roi, p)
+    if pits is None:
         return [], debug
-    d = depth.astype(np.float32).copy()
-    far = float(np.percentile(d[valid], 99)) + 0.05
-    d[~valid] = far if p['invalid_is_deep'] else 0.0
-    d = cv2.medianBlur(d, 5)
-
+    mask, rim = pits
     fx = K[0, 0]
-    z_near = float(np.percentile(depth[valid & in_roi], 25))   # rack top: nearer surface in the ROI
-    win = max(5, int(round(fx * p['rim_window'] / z_near)) | 1)             # odd, pixels
-    # Square window: OpenCV erodes/dilates a rectangle one row and one column at a time,
-    # ~40x faster than an ellipse of the same size (3 ms vs 110 ms at 79 px on a D405 frame).
-    se = cv2.getStructuringElement(cv2.MORPH_RECT, (win, win))
-    rim = cv2.morphologyEx(d, cv2.MORPH_OPEN, se)          # pits filled up to their rim
-    drop = d - rim
-    mask = ((drop > p['min_drop']) & (rim < p['max_range'])).astype(np.uint8) * 255
-    if not p['invalid_is_deep']:
-        mask[~valid] = 0
-    mask[~in_roi] = 0                                       # never on the table
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     debug['drop'] = mask
 
     holes = []

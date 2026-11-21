@@ -1,0 +1,26 @@
+# Hand-eye calibration of the wrist RealSense D405: end_effector_link -> camera_link.
+# Read by launch/bringup.launch.py and launch/hand_eye_calibration.launch.py.
+# Written by scripts/auto_hand_eye.py when a calibration is adopted (the previous file is kept
+# next to it as hand_eye.prev_<date>.yaml). Edit by hand only if you know why.
+parent: end_effector_link
+child: camera_link
+x: 0.05830
+y: -0.00807
+z: 0.04875
+qx: -0.705935
+qy: 0.010419
+qz: -0.708200
+qw: 0.000934
+# provenance
+date: '2026-11-20 22:28'
+method: park
+samples: 10
+spread_mean_mm: 3.84
+spread_max_mm: 6.82
+rotation_spread_deg: 0.67
+source: scripts/hand_eye_samples/20261120_221307/samples.json
+note: >-
+  First automatic run (HW7 marker, id 0, 100 mm). 8.2 mm / 0.46 deg from the previous manual
+  calibration (x 0.06020 y -0.00902 z 0.05666 q 0.707211 -0.010456 0.706921 0.002608, 17 samples,
+  4.4 / 8.5 mm). The ~3.6 deg table tilt seen in base_link is NOT in this transform: it is in the
+  base / table / arm kinematics (table and base vary 1-2 deg across the table).
