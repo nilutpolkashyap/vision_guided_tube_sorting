@@ -1,0 +1,47 @@
+robot_ip: 192.168.1.10
+
+# Hand-eye calibration result
+# 2026-11-21: switched to the grasp_hw7 calibration (camera on the robot-base side of the gripper).
+# Checked against the live image: it predicts the robot base at the top-right edge of the
+# wrist image, where it is seen; the previous values put the camera on the wrong side.
+# Previous (from the repo, another robot): translation [0.06041, -0.01027, 0.06052],
+#                                          rotation [0.706184, -0.014006, 0.707857, 0.006797]
+hand_eye:
+  parent: end_effector_link
+  child: camera_link
+  translation: [-0.06430, 0.00378, 0.04607]              # x, y, z (m)
+  rotation: [0.022083, -0.700712, 0.020913, 0.712795]  # qx, qy, qz, qw
+
+base_frame: base_link
+ee_link: end_effector_link
+cloud_topic: /camera/camera/depth/color/points
+settle_time: 5.0          
+frames_per_view: 5        
+speed: 0.1                
+motion: cartesian         
+cartesian_fallback: false 
+view_voxel: 0.002         
+max_depth: 0.40           
+
+# Where go_to.py may send end_effector_link (gripper pointing down), from tools/reach_map.py
+# (IK scan 2026-11-21). The arm reaches about 0.50 m out at z <= 0.25 m, 0.45 m at z 0.35, 0.40 m at
+# z 0.45. This box is the reliable core; corners beyond ~0.45 m radius can still fail.
+# z is end_effector_link, not the finger tips; MoveIt does not know about the table, so go low carefully.
+reach:            # coarse safety box; click_to_go / square_to_go also ask MoveIt IK
+  x: [0.15, 0.50]
+  y: [-0.30, 0.30]
+  z: [0.05, 0.45]
+
+# Point-cloud crop box used by capture_views.py (NOT a reach limit).
+workspace:
+  x: [0.30, 0.80]
+  y: [-0.50, 0.50]
+  z: [-0.30, 0.40]
+
+
+views:
+  - [0.329, -0.017, 0.390, 1.000, -0.017, -0.014, -0.012]    # view 0: [x, y, z, qx, qy, qz, qw]
+  - [0.344, 0.183, 0.411, 0.990, -0.021, -0.034, 0.138]    # view 1:[x, y, z, qx, qy, qz, qw]
+
+# Home: 
+home: [0.329, -0.017, 0.391, 1.000, -0.017, -0.012, -0.011]  # [x, y, z, qx, qy, qz, qw]
