@@ -6,19 +6,29 @@ Standalone Python scripts, run inside the ROS 2 Jazzy environment with the works
 | Script | What it does |
 |---|---|
 | `hole_finder.py` | Finds the empty rack cells in the RGB-D feed: table segmented out by wood colour, CAD rack fitted onto the rack's top plane, each cell classified empty / occupied. Starts the RealSense driver itself if no camera is publishing. `--snapshot file.npz` runs offline. |
-| `rack_aruco_viz.py` | Locates the rack from the ArUco marker on its end face (`DICT_4X4_50`, id 1) and shows the CAD rack in RViz: TF `base_link -> rack`, MarkerArray `/rack_geometry`, MoveIt collision object `rack`. |
+| `rack_aruco_viz.py` | Locates the rack from the ArUco marker on its end face (`DICT_4X4_50`, id 1) and shows the CAD rack in RViz: TF `base_link -> rack`, MarkerArray `/rack_geometry`, MoveIt collision object `rack`. Rack taped down: `--save` measures it once with the marker and saves `config/rack_poses/<bot>.yaml`; `--fixed saved` publishes that pose with no marker (`stack.launch.py bot:=<bot>` starts it by default, `rack:=aruco` for the live marker, `rack:=none` for neither). |
+| `insert_tube.py` | One tube into one cell, start to finish: `plan` → `go` (gripper untouched) → staged IBVS on the reference square (`--heights 90,40,10`, tube bottom mm above the rim) → open the gripper over the hole → lift. Start with the tube gripped. `--cell r1c2`, `--no-release`. |
 | `pregrasp_check.py` | Moves the arm above a rack cell, one step per call: `view`, `plan [--cell r0c1]` (no motion), `home`, `go`. The plan picks the gripper yaw (fingers along the short side) that keeps the reference cell in view. Needs `rack_aruco_viz.py` running. |
 | `ibvs_preinsert.py` | Closed-loop correction of the pre-insertion pose: measures the hole top-down (depth pit + RGB) and runs look-and-move IBVS toward where the hole must appear when the tool is exactly above it. `detect` (no motion), `servo`. |
 | `auto_hand_eye.py` | Standalone hand-eye calibration: `python3 auto_hand_eye.py` launches the arm, MoveIt, RViz and the camera (`kinova_gen3_lite_bringup/launch/stack.launch.py`), moves through ~10-18 views of a flat table marker (asks first), solves, asks to adopt, and shuts everything down. With `--bot bot3`, adopting writes `kinova_gen3_lite_bringup/config/hand_eye_setups/bot3.yaml` (read by `stack.launch.py bot:=bot3`); without it, the default `config/hand_eye.yaml`. Logs: `scripts/hand_eye_samples/logs/`. Single steps `poses` / `collect [--resume]` / `solve` work on a running stack. |
 | `rack_layout.py` | Cell numbering and fill order: 8 rows along the long side (r0 nearest the robot), 3 columns; fill r0c0, r0c1, r0c2, r1c0, ... r6c2; the reference of rNcX is r(N+1)cX; r7 stays empty. Gripper yaw choice (visibility of the reference square down to the tube's entry). |
 | `rack_top.py` | EXPERIMENTAL: rack-top plane (`fit_plate_plane`: RANSAC over the whole plate footprint, after the teammate's `place_testtube/helpers/rack_grid.py`), metric top view (homography) and square measurement from the lattice bars. Not validated yet (see its docstring). |
 | `session.py` | Reads `kinova_gen3_lite_bringup/config/session.yaml`, written by `stack.launch.py` at start-up: which bot and calibration file the running stack uses, and whether its table is flat (Bots 2 and 3: the plate normal is `base_link` z, `rack_aruco_viz.py` keeps the rack level and `rack_top.fit_plate_height` measures only the plate height). |
+| `ibvs_reference.py` | IBVS of the pre-insertion pose on the REFERENCE square (next row, same column): `detect` (no motion) / `servo [--tol-mm 0.4]`. The desired corners come from the plan's geometry + hand-eye only, so a wrong rack prior is corrected (x, y, yaw; height stays the plan's). In the sim it also scores the result against the true rack. |
+| `square_feature.py` | The 4 corners of a square cell opening near a predicted position (Otsu + contour + line fits). |
 | `capture_frames.py` | RGB-D frames + poses at the current pose, or (`--heights ...`) at several heights straight down over the planned cell, for tuning `rack_top.py`. |
 
 Robot stack (instead of the HW7 launch): `ros2 launch kinova_gen3_lite_bringup stack.launch.py bot:=bot2` (arm, MoveIt, RViz,
 D405 at 1280x720 on USB 3 (`camera_profile:=848,480,30` on USB 2), and the hand-eye calibration of the bot in use).
 The bots get swapped between sessions; each has its calibration in `kinova_gen3_lite_bringup/config/hand_eye_setups/`:
 `bot1.yaml` (calibrated here on 2026-11-20), `bot2.yaml` (the HW7 arm). Without `bot:=` the default `config/hand_eye.yaml` (= Bot 2) is used. Each bot file also holds `camera_profile` (1280x720 for Bots 2 and 3, USB 3) and `table_flat`. Bot 1 is not in use (its base frame showed a ~3.6° table tilt); its file is kept for the record.
+
+Simulation (no arm needed): `ros2 launch kinova_gen3_lite_bringup sim_stack.launch.py [bot:=bot3] [rack_pose:=0.30,-0.12,0]`
+starts Gazebo + MoveIt with the real 8 x 3 rack (CAD, plate top 68 mm) at a fixed, known pose and the wrist camera
+mounted as on that bot (1280x720). It also starts `rack_aruco_viz.py --fixed sim` (the true rack pose as TF, no marker);
+restart that with `--prior-error=dx_mm,dy_mm,dyaw_deg` to give the planner a wrong prior. Then the same scripts as on the
+robot: `pregrasp_check.py plan --cell r0c0` → `go` → `ibvs_reference.py servo`. `gui:=false rviz:=false` runs headless.
+On a real bot with the rack at a measured spot: `rack_aruco_viz.py --fixed x,y,yaw_deg` or `--fixed saved` (Bot 3: saved 2026-11-22) instead of the marker.
 
 Pre-insertion round, one command per step:
 `pregrasp_check.py view` → `plan --cell r0c0` → `go` → `ibvs_preinsert.py detect` (check, no motion) → `ibvs_preinsert.py servo`.

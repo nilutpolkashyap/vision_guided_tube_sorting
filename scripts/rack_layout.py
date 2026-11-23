@@ -27,7 +27,8 @@ COL_PITCH = hf.RACK['pitch'][1]        # m, across the short side (rack y)
 N_ROWS = hf.RACK['cols']               # 8: the CAD "cols" run along the long side
 N_COLS = hf.RACK['rows']               # 3
 CUTOUT = hf.RACK['cutout']             # m, square opening
-INSERT_DEPTH = 0.060                   # m, tube bottom below the rim when seated (plate top ~60 mm above the table)
+PLATE_TOP = 0.068                      # m, plate top above the table (user, 2026-11-22: ~68 mm; the CAD walls give 62)
+INSERT_DEPTH = 0.060                   # m, tube bottom below the rim when seated
 
 # Bodies that can hide the reference cell, as cylinders about the tool z axis (tool z points down):
 # (z_from, z_to, radius) in tool_frame, m. Closed fingers from the gripper base (z -0.06) to just past

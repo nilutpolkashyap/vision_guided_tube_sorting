@@ -24,8 +24,13 @@ not measured. Replace them with ruler values.
     python3 rack_aruco_viz.py --no-collision  # do not add the rack to the planning scene
     python3 rack_aruco_viz.py --marker-id 0   # the rack carries marker id 0 instead of 1
     python3 rack_aruco_viz.py --no-flat       # take the tilt from the marker even if the bot's table is flat
+    python3 rack_aruco_viz.py --fixed 0.30,-0.12,0          # known rack pose, no marker (x, y, yaw deg)
+    python3 rack_aruco_viz.py --fixed saved     # the pose saved for this bot (config/rack_poses/<bot>.yaml), no marker
+    python3 rack_aruco_viz.py --save            # measure with the marker, save it for this bot (rack taped down)
+    python3 rack_aruco_viz.py --fixed sim --prior-error=-4,3,1   # sim truth, shifted -4 / 3 mm, 1 deg (use = when it starts with -)
 """
 import argparse
+import math
 import os
 import signal
 import struct
@@ -74,7 +79,9 @@ MARKER = {
 # (-102.5, -32.5)), end wall (Part 3) at x 18..21 = the marker end. Rack x points away from
 # the marker end, so CAD -> rack is a 180 deg turn about z plus a shift.
 CAD_CENTRE = np.array([-102.5, -32.5])
-PLATE_THICK, WALL_HEIGHT = 3.0, 59.0     # mm; plate sits on top of the end walls
+PLATE_THICK, WALL_HEIGHT = 3.0, 59.0     # mm (CAD); plate sits on top of the end walls
+# The real plate top is ~68 mm above the table (rack_layout.PLATE_TOP): the walls are drawn stretched to it.
+WALL_SCALE = (rl.PLATE_TOP * 1000 - PLATE_THICK) / WALL_HEIGHT
 
 
 def load_stl(path):
@@ -84,9 +91,11 @@ def load_stl(path):
     return a['v'].astype(float)                                     # (n, 3, 3) mm
 
 
-def cad_to_rack(tris_mm, z_top_mm, mirror=False):
+def cad_to_rack(tris_mm, z_top_mm, mirror=False, z_scale=1.0):
     """CAD triangles (mm) -> rack frame (m). ``mirror``: the copy at the far end (turned 180 deg)."""
     t = tris_mm.copy()
+    t[..., 2] *= z_scale
+    z_top_mm *= z_scale
     t[..., 0] -= CAD_CENTRE[0]
     t[..., 1] -= CAD_CENTRE[1]
     t[..., 2] -= z_top_mm
@@ -140,6 +149,15 @@ def rack_pose_in_base(R_cm, t_cm, T_base_cam, flat=False):
     return T
 
 
+def fixed_pose(x, y, z, yaw):
+    """Rack frame (level) at plate-top centre (x, y, z), long side at ``yaw`` (rad), in base_link."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    T = np.eye(4)
+    T[:3, :3] = [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]
+    T[:3, 3] = [x, y, z]
+    return T
+
+
 def matrix_to_pose(T):
     q = rot_to_quat(T[:3, :3])
     p = Pose()
@@ -175,8 +193,9 @@ def average_pose(Ts):
 
 
 class RackViz(Node):
-    def __init__(self, collision=True, flat=True):
+    def __init__(self, collision=True, flat=True, fixed=None, save_bot=None):
         super().__init__('rack_aruco_viz')
+        self.save_bot = save_bot
         self.collision, self.flat = collision, flat
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -184,8 +203,9 @@ class RackViz(Node):
         self.marker_pub = self.create_publisher(MarkerArray, '/rack_geometry', 1)
         self.co_pub = self.create_publisher(CollisionObject, '/collision_object', 1)
         self.K = None
-        self.create_subscription(CameraInfo, hf.INFO_TOPIC, self.on_info, qos_profile_sensor_data)
-        self.create_subscription(Image, hf.COLOR_TOPIC, self.on_image, qos_profile_sensor_data)
+        if fixed is None:
+            self.create_subscription(CameraInfo, hf.INFO_TOPIC, self.on_info, qos_profile_sensor_data)
+            self.create_subscription(Image, hf.COLOR_TOPIC, self.on_image, qos_profile_sensor_data)
         self.history = deque(maxlen=10)
         self.rack_T = None
         self.lock = threading.Lock()
@@ -194,13 +214,32 @@ class RackViz(Node):
         wall = load_stl(os.path.join(CAD_DIR, 'test_tube_assembly - Part 3.stl'))
         self.parts = {
             'plate': cad_to_rack(plate, PLATE_THICK),
-            'wall_marker_end': cad_to_rack(wall, WALL_HEIGHT),
-            'wall_far_end': cad_to_rack(wall, WALL_HEIGHT, mirror=True),
+            'wall_marker_end': cad_to_rack(wall, WALL_HEIGHT + PLATE_THICK / WALL_SCALE, z_scale=WALL_SCALE),
+            'wall_far_end': cad_to_rack(wall, WALL_HEIGHT + PLATE_THICK / WALL_SCALE, mirror=True, z_scale=WALL_SCALE),
         }
         self.create_timer(0.1, self.publish_tf)
         self.create_timer(1.0, self.publish_geometry)
         self.n_seen = 0
-        self.get_logger().info(f'waiting for marker id {MARKER["id"]} ({MARKER["length"] * 1000:.1f} mm) ...')
+        if fixed is not None:
+            self.rack_T = fixed
+            p = fixed[:3, 3]
+            self.get_logger().info(f'FIXED rack pose (no marker): plate-top centre x {p[0]:.4f} y {p[1]:.4f} z {p[2]:.4f} m, '
+                                   f'yaw {np.degrees(np.arctan2(fixed[1, 0], fixed[0, 0])):.2f} deg')
+        else:
+            self.get_logger().info(f'waiting for marker id {MARKER["id"]} ({MARKER["length"] * 1000:.1f} mm) ...')
+
+    def save(self, err):
+        T = self.rack_T
+        pose = {'x': round(float(T[0, 3]), 6), 'y': round(float(T[1, 3]), 6), 'z': round(float(T[2, 3]), 6),
+                'yaw_deg': round(float(np.degrees(np.arctan2(T[1, 0], T[0, 0]))), 3),
+                'measured': time.strftime('%Y-%m-%d %H:%M'),
+                'method': f'aruco marker id {MARKER["id"]}, {len(self.history)} averaged, reproj {err:.2f} px, '
+                          f'table {"flat" if self.flat else "from the marker"}'}
+        path = session.save_rack_pose(pose, self.save_bot,
+                                      f'# {self.save_bot}: rack pose in base_link (plate-top centre), saved by '
+                                      'rack_aruco_viz.py --save. Used by --fixed saved.\n')
+        self.get_logger().info(f'SAVED rack pose to {path}: {pose}')
+        self.save_bot = None
 
     def on_info(self, msg):
         self.K = np.array(msg.k).reshape(3, 3)
@@ -231,6 +270,8 @@ class RackViz(Node):
                 self.history.append(T)
                 self.rack_T = average_pose(list(self.history))
             self.n_seen += 1
+            if self.save_bot and len(self.history) == self.history.maxlen:
+                self.save(err)
             if self.n_seen % 30 == 1:
                 p = self.rack_T[:3, 3]
                 yaw = np.degrees(np.arctan2(self.rack_T[1, 0], self.rack_T[0, 0]))
@@ -361,15 +402,45 @@ def main():
     ap.add_argument('--marker-id', type=int, default=MARKER['id'], help='ArUco id on the rack (DICT_4X4_50)')
     ap.add_argument('--no-collision', action='store_true', help='do not add the rack to the MoveIt planning scene')
     ap.add_argument('--no-flat', action='store_true', help='rack tilt from the marker even if the table is flat')
+    ap.add_argument('--fixed', help='no marker: publish this rack pose, "x,y,yaw_deg[,z]" of the plate-top centre in '
+                                    'base_link (z default: rack_layout.PLATE_TOP), "saved" = config/rack_poses/<bot>.yaml, '
+                                    'or "sim" = the true pose of the sim')
+    ap.add_argument('--save', action='store_true',
+                    help='marker mode: once 10 detections are averaged, save the pose as this bot\'s fixed rack pose')
+    ap.add_argument('--prior-error', default='0,0,0',
+                    help='with --fixed: shift the published pose by "dx_mm,dy_mm,dyaw_deg" (base_link; write --prior-error=-4,3,1 '
+                         'when it starts with a minus), to test '
+                         'that the visual servo corrects a wrong prior')
     args = ap.parse_args()
     sess = session.load()
     flat = sess['table_flat'] and not args.no_flat
+    fixed = None
+    if args.fixed:
+        if args.fixed == 'sim':
+            if 'rack_truth' not in sess:
+                raise SystemExit('--fixed sim: no rack_truth in session.yaml (start sim_stack.launch.py)')
+            t = sess['rack_truth']
+            x, y, yaw, z = t['x'], t['y'], t['yaw_deg'], t['z']
+        elif args.fixed == 'saved':
+            t = session.load_rack_pose(sess['bot'])
+            if t is None:
+                raise SystemExit(f'--fixed saved: no {session.rack_pose_file(sess["bot"])}; measure it once with --save')
+            x, y, yaw, z = t['x'], t['y'], t['yaw_deg'], t['z']
+        else:
+            v = [float(a) for a in args.fixed.split(',')]
+            x, y, yaw = v[:3]
+            z = v[3] if len(v) > 3 else rl.PLATE_TOP
+        dx, dy, dyaw = (float(a) for a in args.prior_error.split(','))
+        fixed = fixed_pose(x + dx / 1000, y + dy / 1000, z, math.radians(yaw + dyaw))
     MARKER['id'] = args.marker_id
     # Own SIGINT/SIGTERM handling: rclpy's default handler shuts the context down first, and then
     # the REMOVE of the collision object below can no longer be published (the rack stayed in the
     # planning scene).
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
-    node = RackViz(collision=not args.no_collision, flat=flat)
+    node = RackViz(collision=not args.no_collision, flat=flat, fixed=fixed,
+                   save_bot=sess['bot'] if args.save and fixed is None else None)
+    if fixed is not None and args.prior_error != '0,0,0':
+        node.get_logger().warn(f'prior error injected: {args.prior_error} (dx mm, dy mm, dyaw deg)')
     node.get_logger().info(session.describe(sess) + ('' if flat else ' -> rack tilt from the marker'))
     ex = SingleThreadedExecutor()
     ex.add_node(node)

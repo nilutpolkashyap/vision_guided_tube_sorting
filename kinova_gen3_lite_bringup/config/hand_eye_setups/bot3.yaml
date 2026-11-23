@@ -37,3 +37,6 @@ note: >-
 # bot setup (read by stack.launch.py and scripts/session.py)
 camera_profile: '1280,720,30'   # RealSense on USB 3 (superspeed)
 table_flat: true         # plate normal = base_link z; vision measures only the plate height
+# The arm stands on a mount: base_link is ~34-40 mm above the table (user 2026-11-22: plate top 68 mm above the
+# table, the ArUco gives plate top z 0.028-0.034 in base_link). MoveIt's table box (pregrasp_check.add_table, top
+# at base z 0) is therefore that much above the real table: conservative, harmless.

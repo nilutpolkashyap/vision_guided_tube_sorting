@@ -34,7 +34,8 @@ def launch_setup(context):
         .robot_description(
             file_path=description_share / 'urdf' / description_file, mappings=mappings,
         )
-        .robot_description_semantic(file_path='config/gen3_lite.srdf')
+        # the Kortex SRDF + camera_link <-> gripper_base_link (the sim camera is bolted to the gripper)
+        .robot_description_semantic(file_path=bringup_share / 'config' / 'gen3_lite_d405.srdf')
         .trajectory_execution(file_path='config/moveit_controllers.yaml',
                               moveit_manage_controllers=False)
         .planning_scene_monitor(

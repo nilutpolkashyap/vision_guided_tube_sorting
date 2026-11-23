@@ -32,6 +32,7 @@ import time
 import cv2
 import numpy as np
 import rclpy
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -55,16 +56,30 @@ FRAMES = 5                  # detections per measurement (median)
 STEP_VELOCITY = 0.05
 
 
+CAMERA_NODE = '/camera/camera'
+
+
 class Frames:
     """Latest aligned colour + depth + intrinsics, with the time each colour frame arrived."""
 
-    def __init__(self, node):
+    def __init__(self, node, depth=True):
         self.lock = threading.Lock()
         self.K = None
         self.depth = None
-        self.frames = []                                    # [(arrival time, rgb, depth)]
+        self.frames = []                                    # [(arrival time, colour msg, depth)]
+        # own node + executor thread: the 1280x720 stream (~25 MB/s) must not starve the caller's
+        # executor (TF, MoveIt services); images are converted only when asked for
+        node = rclpy.create_node(f'{node.get_name()}_frames')
+        self.node = node
+        self.restarts = 0
+        self._executor = SingleThreadedExecutor()
+        self._executor.add_node(node)
+        self._thread = threading.Thread(target=self._executor.spin, daemon=True)
+        self._thread.start()
         node.create_subscription(CameraInfo, hf.INFO_TOPIC, self.on_info, qos_profile_sensor_data)
-        node.create_subscription(Image, hf.DEPTH_TOPIC, self.on_depth, qos_profile_sensor_data)
+        self.need_depth = depth                  # False: colour only (depth slot None)
+        if depth:
+            node.create_subscription(Image, hf.DEPTH_TOPIC, self.on_depth, qos_profile_sensor_data)
         node.create_subscription(Image, hf.COLOR_TOPIC, self.on_color, qos_profile_sensor_data)
 
     def on_info(self, msg):
@@ -76,19 +91,59 @@ class Frames:
 
     def on_color(self, msg):
         with self.lock:
-            if self.depth is None:
+            if self.need_depth and self.depth is None:
                 return
-            self.frames.append((time.monotonic(), hf.image_to_numpy(msg), self.depth))
+            self.frames.append((time.monotonic(), msg, self.depth))
             self.frames = self.frames[-2 * FRAMES:]
 
-    def after(self, t0, n=FRAMES, timeout=10.0):
-        """``n`` frames that arrived after monotonic time ``t0``."""
+    def camera(self, timeout=10.0):
+        """(K, (width, height)) from a fresh frame (camera watchdog included)."""
+        f = self.after(time.monotonic() - 1.0, n=1, timeout=timeout)
+        h, w = f[0][1].shape[:2]
+        return self.K, (w, h)
+
+    def close(self):
+        """Stop the camera thread before rclpy shuts down (else the process aborts on exit)."""
+        self._executor.shutdown(timeout_sec=2.0)
+        self._thread.join(2.0)
+        self.node.destroy_node()
+
+    def restart_camera(self):
+        """The D405 driver sometimes stops publishing (Bot 3, 2026-11-22, twice in ~30 min); toggling
+        enable_color restarts its depth module (colour comes from it) without restarting the launch."""
+        from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+        from rcl_interfaces.srv import SetParameters
+        cli = self.node.create_client(SetParameters, CAMERA_NODE + '/set_parameters')
+        if not cli.wait_for_service(timeout_sec=3.0):
+            return False
+        for v in (False, True):
+            req = SetParameters.Request(parameters=[Parameter(name='enable_color', value=ParameterValue(
+                type=ParameterType.PARAMETER_BOOL, bool_value=v))])
+            fut = cli.call_async(req)
+            end = time.monotonic() + 5.0
+            while not fut.done() and time.monotonic() < end:
+                time.sleep(0.05)
+            time.sleep(1.0)
+        self.restarts += 1
+        self.node.get_logger().warn(f'camera stalled: restarted its sensor (enable_color off/on), #{self.restarts}')
+        return True
+
+    def after(self, t0, n=FRAMES, timeout=10.0, stall=3.0):
+        """``n`` frames that arrived after monotonic time ``t0``; restarts the camera once if none
+        arrives for ``stall`` s."""
         deadline = time.monotonic() + timeout
+        restarted = False
         while time.monotonic() < deadline:
             with self.lock:
                 fresh = [f for f in self.frames if f[0] > t0]
+                newest = self.frames[-1][0] if self.frames else None
+            now = time.monotonic()
+            if not restarted and now - max(newest or 0.0, t0) > stall and now > t0 + stall:
+                restarted = self.restart_camera()
+                deadline = time.monotonic() + timeout
+                continue
             if len(fresh) >= n and self.K is not None:
-                return fresh[-n:]
+                return [(t, hf.image_to_numpy(m), d) for t, m, d in fresh[-n:]]
             time.sleep(0.03)
         raise RuntimeError('no fresh camera frames (is the RealSense running?)')
 

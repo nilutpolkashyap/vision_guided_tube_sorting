@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <!-- Generated 2026-11-22 from test_tube_assembly/*.stl. Model frame = rack frame (plate-top centre).
+       Spawn it at z = tabletop + 0.068 m. -->
+  <model name="real_rack">
+    <static>true</static>
+    <link name="body">
+      <visual name="plate_visual">
+        <pose>-0.1025 -0.0325 -0.003 0 0 3.141592653589793</pose>
+        <geometry><mesh><uri>package://kinova_gen3_lite_description/models/real_rack/meshes/plate.stl</uri><scale>0.001 0.001 0.001</scale></mesh></geometry>
+        <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.92 0.92 0.92 1</diffuse><specular>0.1 0.1 0.1 1</specular></material>
+      </visual>
+      <collision name="plate_collision">
+        <pose>-0.1025 -0.0325 -0.003 0 0 3.141592653589793</pose>
+        <geometry><mesh><uri>package://kinova_gen3_lite_description/models/real_rack/meshes/plate.stl</uri><scale>0.001 0.001 0.001</scale></mesh></geometry>
+      </collision>
+      <visual name="wall_marker_end_visual">
+        <pose>-0.1025 -0.0325 -0.068 0 0 3.141592653589793</pose>
+        <geometry><mesh><uri>package://kinova_gen3_lite_description/models/real_rack/meshes/wall.stl</uri><scale>0.001 0.001 0.0011017</scale></mesh></geometry>
+        <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.92 0.92 0.92 1</diffuse><specular>0.1 0.1 0.1 1</specular></material>
+      </visual>
+      <collision name="wall_marker_end_collision">
+        <pose>-0.1025 -0.0325 -0.068 0 0 3.141592653589793</pose>
+        <geometry><mesh><uri>package://kinova_gen3_lite_description/models/real_rack/meshes/wall.stl</uri><scale>0.001 0.001 0.0011017</scale></mesh></geometry>
+      </collision>
+      <visual name="wall_far_end_visual">
+        <pose>0.1025 0.0325 -0.068 0 0 0</pose>
+        <geometry><mesh><uri>package://kinova_gen3_lite_description/models/real_rack/meshes/wall.stl</uri><scale>0.001 0.001 0.0011017</scale></mesh></geometry>
+        <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.92 0.92 0.92 1</diffuse><specular>0.1 0.1 0.1 1</specular></material>
+      </visual>
+      <collision name="wall_far_end_collision">
+        <pose>0.1025 0.0325 -0.068 0 0 0</pose>
+        <geometry><mesh><uri>package://kinova_gen3_lite_description/models/real_rack/meshes/wall.stl</uri><scale>0.001 0.001 0.0011017</scale></mesh></geometry>
+      </collision>
+    </link>
+  </model>
+</sdf>

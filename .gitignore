@@ -63,3 +63,4 @@ kinova_gen3_lite_bringup/config/hand_eye.prev_*.yaml
 kinova_gen3_lite_bringup/config/hand_eye_setups/*.prev_*.yaml
 scripts/captures/
 kinova_gen3_lite_bringup/config/session.yaml
+kinova_gen3_lite_bringup/config/rack_poses/*.prev_*.yaml

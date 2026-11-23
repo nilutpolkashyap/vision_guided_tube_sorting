@@ -16,6 +16,11 @@ USB 3), depth aligned to colour, no decimation (full resolution for the hole / s
 The bot file can carry the bot's camera_profile and table_flat (true: the table is level in
 base_link, so the scripts take the plate normal as base_link z).
 
+Rack (rack:=...): saved (default) = if config/rack_poses/<bot>.yaml exists, start
+scripts/rack_aruco_viz.py --fixed saved (TF base_link -> rack, RViz geometry, collision object; the rack is
+taped down, so no marker each run); aruco = rack_aruco_viz.py with the marker (live); none = neither.
+Re-measure the saved pose with `rack_aruco_viz.py --save` when the rack or the arm's mount moves.
+
 Writes config/session.yaml (gitignored): which bot / calibration file this stack runs with,
 table_flat and the camera profile. The scripts read it through scripts/session.py.
 """
@@ -24,7 +29,8 @@ import time
 
 import yaml
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction, \
+    TimerAction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
@@ -35,6 +41,7 @@ CONFIG = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'config
 HAND_EYE_FILE = os.path.normpath(os.path.join(CONFIG, 'hand_eye.yaml'))
 SETUPS = os.path.normpath(os.path.join(CONFIG, 'hand_eye_setups'))
 SESSION_FILE = os.path.normpath(os.path.join(CONFIG, 'session.yaml'))
+SCRIPTS = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '..', 'scripts'))
 DEFAULT_PROFILE = '1280,720,30'
 
 
@@ -94,7 +101,26 @@ def setup(context):
                 [FindPackageShare('realsense2_camera'), 'launch', 'rs_launch.py'])),
             launch_arguments=realsense.items()),
         hand_eye_node(path),
-    ]
+    ] + rack_viz(L('rack').perform(context).strip(), bot)
+
+
+def rack_viz(mode, bot):
+    """rack_aruco_viz.py: saved pose of this bot (if any), live marker, or nothing."""
+    script = os.path.join(SCRIPTS, 'rack_aruco_viz.py')
+    saved = os.path.join(CONFIG, 'rack_poses', f'{bot}.yaml')
+    if mode == 'saved':
+        if not bot or not os.path.exists(saved):
+            print(f'[stack] rack: no saved pose for bot {bot or "(none)"} ({saved}); start rack_aruco_viz.py yourself')
+            return []
+        args = ['--fixed', 'saved']
+        print(f'[stack] rack: fixed pose from {saved}')
+    elif mode == 'aruco':
+        args = []
+    else:
+        return []
+    # after MoveIt is up, so the collision object reaches the planning scene
+    return [TimerAction(period=10.0, actions=[ExecuteProcess(cmd=['python3', script] + args, name='rack_viz',
+                                                             output='screen')])]
 
 
 def generate_launch_description():
@@ -108,5 +134,8 @@ def generate_launch_description():
         DeclareLaunchArgument('camera_profile', default_value='',
                               description='D405 colour + depth "width,height,fps"; default: the bot file\'s '
                                           'camera_profile, else 1280,720,30 (848,480,30 on USB 2)'),
+        DeclareLaunchArgument('rack', default_value='saved',
+                              description='saved: rack_aruco_viz.py --fixed saved if config/rack_poses/<bot>.yaml '
+                                          'exists; aruco: live marker; none'),
         OpaqueFunction(function=setup),
     ])

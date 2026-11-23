@@ -102,7 +102,7 @@ def camera_info(node, timeout=15.0):
     return np.array(m.k).reshape(3, 3), (m.width, m.height)
 
 
-def plan(node, moveit, buffer, cell_name='r0c0'):
+def plan(node, moveit, buffer, cell_name='r0c0', camera=None):
     """Pre-grasp over ``cell_name`` (rack_layout numbering) + the reference cell, with the gripper
     yaw (fingers along the short side) that keeps the reference visible. No motion."""
     T = tf_matrix(buffer, BASE, 'rack')
@@ -111,7 +111,7 @@ def plan(node, moveit, buffer, cell_name='r0c0'):
     ref = rl.reference(*cell)
     if ref is None:
         raise RuntimeError(f'{cell_name} is in the last row: it has no reference row and stays empty')
-    K, size = camera_info(node)
+    K, size = camera if camera is not None else camera_info(node)     # camera: (K, (w, h)) from the caller
     T_tool_opt = tf_matrix(buffer, 'tool_frame', OPTICAL)
     yaw, view_report = rl.choose_yaw(layout, cell, T_tool_opt, K, size)
     q = geo.tool_orientation(yaw=yaw)
@@ -137,14 +137,15 @@ def plan(node, moveit, buffer, cell_name='r0c0'):
         f"{view_report}; IK ok -> {PLAN_FILE}")
 
 
-def home(node, buffer):
+def home(node, buffer, keep_gripper=False):
     ee = MoveItClient(node, tip_link='end_effector_link', frame=BASE)
     ee.wait_for_servers(30.0)
     add_table(ee)
-    try:
-        ee.gripper(GRIPPER_OPEN, GRIPPER_EFFORT)
-    except TimeoutError:
-        node.get_logger().warn('gripper did not report completion; continuing')
+    if not keep_gripper:
+        try:
+            ee.gripper(GRIPPER_OPEN, GRIPPER_EFFORT)
+        except TimeoutError:
+            node.get_logger().warn('gripper did not report completion; continuing')
     p = tf_matrix(buffer, BASE, 'end_effector_link')
     pos, q = p[:3, 3], geo.matrix_to_quat(p[:3, :3])
     if pos[2] < HOME[2] - 0.05:                                 # low (e.g. looking at the rack): lift first
@@ -207,11 +208,13 @@ def go(node, buffer, gripper=GRIPPER_CLOSED):
     moveit.wait_for_servers(30.0)
     add_table(moveit)
     c = plan['cell']
-    node.get_logger().info(f"plan r{c['row']}c{c['col']} from {age / 60:.1f} min ago; gripper -> {gripper:.2f}")
-    try:
-        moveit.gripper(gripper, GRIPPER_EFFORT)
-    except TimeoutError:
-        node.get_logger().warn('gripper did not report completion; continuing')
+    node.get_logger().info(f"plan r{c['row']}c{c['col']} from {age / 60:.1f} min ago; gripper -> "
+                           + ('unchanged' if gripper is None else f'{gripper:.2f}'))
+    if gripper is not None:
+        try:
+            moveit.gripper(gripper, GRIPPER_EFFORT)
+        except TimeoutError:
+            node.get_logger().warn('gripper did not report completion; continuing')
     moveit.move_to_pose(np.array(c['tool']), np.array(plan['quaternion']), OMPL, VELOCITY, VELOCITY)
     T = tf_matrix(buffer, BASE, 'tool_frame')
     err = np.linalg.norm(T[:3, 3] - c['tool']) * 1000
@@ -224,6 +227,7 @@ def main():
     ap.add_argument('step', choices=['plan', 'home', 'go', 'saveview', 'view'])
     ap.add_argument('--gripper', type=float, default=GRIPPER_CLOSED,
                     help=f'go: finger position before moving (0 open .. 0.85 closed; default {GRIPPER_CLOSED})')
+    ap.add_argument('--keep-gripper', action='store_true', help='home: leave the fingers as they are')
     ap.add_argument('--cell', default='r0c0',
                     help='plan: cell to fill, rack_layout numbering (r0 = row nearest the robot; default r0c0)')
     args = ap.parse_args()
@@ -243,7 +247,7 @@ def main():
             add_table(moveit)
             plan(node, moveit, buffer, args.cell)
         elif args.step == 'home':
-            home(node, buffer)
+            home(node, buffer, args.keep_gripper)
         elif args.step == 'saveview':
             saveview(node)
         elif args.step == 'view':
