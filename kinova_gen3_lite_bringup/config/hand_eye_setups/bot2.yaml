@@ -1,0 +1,21 @@
+# BOT 2: hand-eye calibration end_effector_link -> camera_link of the HW7 arm + camera
+# (the values hard-coded in grasp_hw7/launch/grasp_hw7.launch.py, HAND_EYE). Use: stack.launch.py bot:=bot2
+parent: end_effector_link
+child: camera_link
+x: -0.06430
+y: 0.00378
+z: 0.04607
+qx: 0.022083
+qy: -0.700712
+qz: 0.020913
+qw: 0.712795
+# provenance
+date: 'before 2026-11-19 (HW7)'
+method: manual (rbe_vbm_test/tools/hand_eye_calibration.py)
+note: >-
+  Bot 2 = the arm + camera used for HW7. Compared with Bot 1 (bot1.yaml) the camera sits on the
+  other side of the wrist (x -64 vs +58 mm) with the image rolled ~176 deg, so which side of the
+  gripper the camera sees flips between the bots (rack_layout.choose_yaw handles it).
+# bot setup (read by stack.launch.py and scripts/session.py)
+camera_profile: '1280,720,30'   # RealSense on USB 3 (superspeed)
+table_flat: true         # plate normal = base_link z; vision measures only the plate height

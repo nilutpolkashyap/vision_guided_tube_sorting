@@ -19,7 +19,7 @@ Control (point feature, known depth, translation only; the orientation stays the
     dx = +lambda (u - u*) Z / fx,   dy = +lambda (v - v*) Z / fy,   dz = +lambda (Z - Z*)
 (the image point moves opposite to the camera). Each step is capped at 10 mm, rotated to
 base_link and executed as a straight Cartesian move of tool_frame with MoveIt at 5 % speed.
-Stops when the pixel error < 2 px and the depth error < 2 mm; aborts (no further motion) if the
+Stops when the sideways error < 1 mm (in px at the measured depth) and the depth error < 2 mm; aborts (no further motion) if the
 hole is lost twice, the error grows twice in a row, or the total correction exceeds 30 mm.
 """
 import argparse
@@ -48,7 +48,7 @@ OPTICAL = 'camera_color_optical_frame'
 DEBUG_DIR = os.path.join(HERE, 'ibvs_debug')
 STEP_CAP = 0.010            # m per step
 TOTAL_CAP = 0.030           # m of total correction from the planned pose
-PIXEL_TOL = 2.0             # px
+LATERAL_TOL = 0.001         # m sideways at the hole (converted to px at the measured depth)
 DEPTH_TOL = 0.002           # m
 SETTLE = 1.0                # s after a move before using frames (RealSense temporal filter lag)
 FRAMES = 5                  # detections per measurement (median)
@@ -182,7 +182,7 @@ def run(node, buffer, frames, step, gain, max_steps):
             log.info(f'implied correction of tool_frame (base_link): {np.round(d_base * 1000, 1)} mm '
                      f'({np.linalg.norm(d_base) * 1000:.1f} mm); nothing moved')
             return 0
-        if e_px < PIXEL_TOL and abs(e_z) < DEPTH_TOL:
+        if e_px < LATERAL_TOL * K[0, 0] / m['z'] and abs(e_z) < DEPTH_TOL:
             log.info(f'converged after {i} step(s)')
             break
         if i == max_steps:

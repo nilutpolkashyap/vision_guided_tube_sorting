@@ -1,0 +1,39 @@
+# BOT 3: hand-eye calibration end_effector_link -> camera_link (wrist D405). Use: stack.launch.py bot:=bot3
+# Converted 2026-11-22 from the values the user supplied (their calibration notes, "hand_eye_in_use",
+# status 'FINAL for now (2026-11-19)': tool_frame -> camera colour optical frame,
+#   xyz -0.0080293 -0.0495603 -0.0909769 m, q (x y z w) 0.0097493 -0.0046708 -0.0127007 0.9998609).
+# Conversion: T_ee_camlink = T_ee_tool * T_tool_opt * inv(T_camlink_opt), with
+#   T_ee_tool     = URDF tool_frame_joint: z 0.130 m, yaw +90 deg (assumed to be the tool_frame of their notes)
+#   T_camlink_opt = the standard RealSense optical rotation, no translation (on the D405 the colour image
+#                   comes from the depth module; Bot 1's unit measured 0.01 mm / ~0.1 deg from it).
+# Check after launching: `ros2 run tf2_ros tf2_echo tool_frame camera_color_optical_frame` must print
+# the xyz / q above (to ~0.1 deg if this unit's colour extrinsics differ slightly).
+# Geometry: camera on the same side of the wrist as Bot 1 (x +50 mm, Bot 1 +58 mm), image x along ee y.
+parent: end_effector_link
+child: camera_link
+x: 0.04956
+y: -0.00803
+z: 0.03902
+qx: 0.713902
+qy: -0.012284
+qz: 0.700115
+qw: 0.005678
+# provenance
+date: '2026-11-19 (re-checked; converted 2026-11-22)'
+method: inherited from an earlier course-project calibration, re-checked with a marker and a chessboard
+check_marker_held_out_mm: 4.89      # marker 3.77 / 4.06 / 1.37 mm std, max 8.9 mm
+check_board_held_out_mm: 8.25       # max 12.6 mm (factory intrinsics)
+alternative_not_applied: >-
+  Their marker-only solve (all samples), held out 4.06 mm vs 4.89 mm for the one in use; their
+  marker and board results agree to 4.2 mm / 0.16 deg, and both sit ~10 mm from the one in use
+  (along their tool y = our ee x). Converted: x 0.05894 y -0.00830 z 0.04194
+  q 0.699710 -0.000917 0.714421 0.002652. Kept out because their notes keep the one in use.
+intrinsics: >-
+  factory (camera_info) are used, held-out reprojection 0.245 px at 848x480; their own calibration
+  was not better. At 1280x720 the driver's camera_info gives the matching K.
+note: >-
+  Their conclusion: the target position scatters 3-14 mm between camera poses, not explained by a
+  rigid hand-eye offset; arm kinematics is the leading suspect. Plan for a few mm view-to-view.
+# bot setup (read by stack.launch.py and scripts/session.py)
+camera_profile: '1280,720,30'   # RealSense on USB 3 (superspeed)
+table_flat: true         # plate normal = base_link z; vision measures only the plate height

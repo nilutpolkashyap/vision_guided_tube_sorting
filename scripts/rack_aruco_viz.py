@@ -3,7 +3,9 @@
 
 The rack frame is built from the marker alone:
   x = into the rack, away from the marker's end face (minus the marker normal)
-  z = up (the marker's printed "up" axis; the marker is upright on a vertical face)
+  z = up (the marker's printed "up" axis; the marker is upright on a vertical face); on a bot whose
+      table is flat (session table_flat, Bots 2 and 3) z = base_link z exactly and x is made
+      horizontal, so the marker only gives position and yaw (its tilt estimate is noisy)
   origin = centre of the top plate's upper surface, at a fixed offset from the marker
 The CAD meshes (test_tube_assembly/*.stl, millimetres) are placed in that frame.
 
@@ -12,7 +14,8 @@ Publishes:
   /rack_geometry visualization_msgs/MarkerArray          (plate, end walls, cell centres, marker)
   /collision_object  moveit_msgs/CollisionObject 'rack'  (shows up in the MoveIt display of RViz
                                                           without changing its config)
-/rack_geometry also draws the pre-grasp target from pregrasp_plan.json (orange arrow) if present.
+/rack_geometry also draws the pre-grasp target from pregrasp_plan.json (orange arrow) and its
+reference cell (cyan square) if present. Cell labels use rack_layout numbering (r0 = row nearest the robot).
 
 MARKER holds the marker size and its offset to the plate: estimated from depth on 34 frames,
 not measured. Replace them with ruler values.
@@ -20,17 +23,21 @@ not measured. Replace them with ruler values.
     python3 rack_aruco_viz.py                 # needs the camera + robot TF running
     python3 rack_aruco_viz.py --no-collision  # do not add the rack to the planning scene
     python3 rack_aruco_viz.py --marker-id 0   # the rack carries marker id 0 instead of 1
+    python3 rack_aruco_viz.py --no-flat       # take the tilt from the marker even if the bot's table is flat
 """
 import argparse
 import os
+import signal
 import struct
 import sys
 import threading
+import time
 from collections import deque
 
 import cv2
 import numpy as np
 import rclpy
+from rclpy.signals import SignalHandlerOptions
 from geometry_msgs.msg import Point, Pose, TransformStamped
 from moveit_msgs.msg import CollisionObject
 from rclpy.duration import Duration
@@ -47,6 +54,8 @@ from visualization_msgs.msg import Marker, MarkerArray
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import hole_finder as hf  # noqa: E402
+import rack_layout as rl  # noqa: E402
+import session  # noqa: E402
 
 BASE_FRAME = 'base_link'
 RACK_FRAME = 'rack'
@@ -107,16 +116,22 @@ def detect_marker(rgb, K):
     return R, tvecs[k].ravel(), pts, float(np.ravel(errs)[k])
 
 
-def rack_pose_in_base(R_cm, t_cm, T_base_cam):
-    """Marker pose (camera optical frame) -> rack frame in base_link as a 4x4."""
+def rack_pose_in_base(R_cm, t_cm, T_base_cam, flat=False):
+    """Marker pose (camera optical frame) -> rack frame in base_link as a 4x4. flat: the table is level
+    in base_link, so up = base z and only the marker's yaw is used."""
     Rb = T_base_cam[:3, :3] @ R_cm
     t = T_base_cam[:3, :3] @ t_cm + T_base_cam[:3, 3]
     e1 = -Rb[:, 2]                                    # away from the end face, into the rack
-    up = Rb[:, 1]
-    up = up - (up @ e1) * e1
-    up /= np.linalg.norm(up)
-    if up[2] < 0:
-        up = -up
+    if flat:
+        up = np.array([0.0, 0.0, 1.0])
+        e1 = e1 - (e1 @ up) * up
+        e1 /= np.linalg.norm(e1)
+    else:
+        up = Rb[:, 1]
+        up = up - (up @ e1) * e1
+        up /= np.linalg.norm(up)
+        if up[2] < 0:
+            up = -up
     e2 = np.cross(up, e1)
     origin = t + MARKER['height'] * up + MARKER['along'] * e1 + MARKER['across'] * e2
     T = np.eye(4)
@@ -160,9 +175,9 @@ def average_pose(Ts):
 
 
 class RackViz(Node):
-    def __init__(self, collision=True):
+    def __init__(self, collision=True, flat=True):
         super().__init__('rack_aruco_viz')
-        self.collision = collision
+        self.collision, self.flat = collision, flat
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.tf_pub = TransformBroadcaster(self)
@@ -209,7 +224,7 @@ class RackViz(Node):
                 except Exception as e:
                     self.get_logger().warn(f'no TF {BASE_FRAME} <- {msg.header.frame_id}: {e}', throttle_duration_sec=5)
                     return
-            T = rack_pose_in_base(R, t, hf.transform_to_matrix(tf.transform))
+            T = rack_pose_in_base(R, t, hf.transform_to_matrix(tf.transform), self.flat)
             with self.lock:
                 if self.history and np.linalg.norm(self.history[-1][:3, 3] - T[:3, 3]) > 0.02:
                     self.history.clear()                     # rack or camera jumped: start over
@@ -256,24 +271,29 @@ class RackViz(Node):
             m.color = ColorRGBA(r=colours[name][0], g=colours[name][1], b=colours[name][2], a=colours[name][3])
             m.points = [Point(x=float(v[0]), y=float(v[1]), z=float(v[2])) for v in tris.reshape(-1, 3)]
             arr.markers.append(m)
-        # cell centres on the plate top (insertion points) + labels
+        # cell centres on the plate top (insertion points) + labels, rack_layout numbering
+        # (r0 = the row nearest the robot; white = to fill, grey = last row, reference only)
+        layout = rl.Layout(T)
         cells = Marker()
         cells.header.frame_id, cells.header.stamp = RACK_FRAME, stamp
         cells.ns, cells.id, cells.type, cells.action = 'cells', 10, Marker.SPHERE_LIST, Marker.ADD
         cells.pose.orientation.w = 1.0
         cells.scale.x = cells.scale.y = cells.scale.z = 0.008
         cells.color = ColorRGBA(r=0.1, g=0.9, b=0.1, a=1.0)
-        for r, c, x, y in hf.rack_cells():
-            cells.points.append(Point(x=float(x), y=float(y), z=0.002))
-            t = Marker()
-            t.header.frame_id, t.header.stamp = RACK_FRAME, stamp
-            t.ns, t.id, t.type, t.action = 'labels', 100 + r * 8 + c, Marker.TEXT_VIEW_FACING, Marker.ADD
-            t.pose.position.x, t.pose.position.y, t.pose.position.z = float(x), float(y), 0.015
-            t.pose.orientation.w = 1.0
-            t.scale.z = 0.008
-            t.color = ColorRGBA(r=1.0, g=1.0, b=1.0, a=1.0)
-            t.text = f'r{r}c{c}'
-            arr.markers.append(t)
+        for r in range(rl.N_ROWS):
+            for c in range(rl.N_COLS):
+                x, y = layout.xy(r, c)
+                cells.points.append(Point(x=float(x), y=float(y), z=0.002))
+                t = Marker()
+                t.header.frame_id, t.header.stamp = RACK_FRAME, stamp
+                t.ns, t.id, t.type, t.action = 'labels', 100 + r * rl.N_COLS + c, Marker.TEXT_VIEW_FACING, Marker.ADD
+                t.pose.position.x, t.pose.position.y, t.pose.position.z = float(x), float(y), 0.015
+                t.pose.orientation.w = 1.0
+                t.scale.z = 0.008
+                grey = 0.5 if rl.reference(r, c) is None else 1.0
+                t.color = ColorRGBA(r=grey, g=grey, b=grey, a=1.0)
+                t.text = rl.label(r, c)
+                arr.markers.append(t)
         arr.markers.append(cells)
         # the marker itself on the end face
         mk = Marker()
@@ -291,7 +311,18 @@ class RackViz(Node):
         plan_file = os.path.join(HERE, 'pregrasp_plan.json')
         if os.path.exists(plan_file):
             import json
-            c = json.load(open(plan_file))['cell']
+            plan = json.load(open(plan_file))
+            c = plan['cell']
+            ref = plan.get('reference')
+            if ref:                                     # reference square outline (cyan)
+                o = Marker()
+                o.header.frame_id, o.header.stamp = BASE_FRAME, stamp
+                o.ns, o.id, o.type, o.action = 'pregrasp', 32, Marker.LINE_STRIP, Marker.ADD
+                o.pose.orientation.w = 1.0
+                o.scale.x = 0.002
+                o.color = ColorRGBA(r=0.0, g=0.9, b=1.0, a=1.0)
+                o.points = [Point(x=p[0], y=p[1], z=p[2] + 0.001) for p in ref['square'] + ref['square'][:1]]
+                arr.markers.append(o)
             a = Marker()
             a.header.frame_id, a.header.stamp = BASE_FRAME, stamp
             a.ns, a.id, a.type, a.action = 'pregrasp', 30, Marker.ARROW, Marker.ADD
@@ -329,27 +360,36 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--marker-id', type=int, default=MARKER['id'], help='ArUco id on the rack (DICT_4X4_50)')
     ap.add_argument('--no-collision', action='store_true', help='do not add the rack to the MoveIt planning scene')
+    ap.add_argument('--no-flat', action='store_true', help='rack tilt from the marker even if the table is flat')
     args = ap.parse_args()
+    sess = session.load()
+    flat = sess['table_flat'] and not args.no_flat
     MARKER['id'] = args.marker_id
-    rclpy.init()
-    node = RackViz(collision=not args.no_collision)
+    # Own SIGINT/SIGTERM handling: rclpy's default handler shuts the context down first, and then
+    # the REMOVE of the collision object below can no longer be published (the rack stayed in the
+    # planning scene).
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    node = RackViz(collision=not args.no_collision, flat=flat)
+    node.get_logger().info(session.describe(sess) + ('' if flat else ' -> rack tilt from the marker'))
     ex = SingleThreadedExecutor()
     ex.add_node(node)
     spinner = threading.Thread(target=ex.spin, daemon=True)
     spinner.start()
-    try:
-        spinner.join()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        if node.collision:
-            co = CollisionObject()
-            co.header.frame_id, co.id, co.operation = BASE_FRAME, 'rack', CollisionObject.REMOVE
-            node.co_pub.publish(co)
-        ex.shutdown(timeout_sec=2.0)
-        spinner.join(2.0)
-        node.destroy_node()
-        rclpy.try_shutdown()
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    while not stop.is_set() and spinner.is_alive():
+        stop.wait(0.5)
+    if node.collision:
+        co = CollisionObject()
+        co.header.frame_id, co.id, co.operation = BASE_FRAME, 'rack', CollisionObject.REMOVE
+        node.co_pub.publish(co)
+        time.sleep(0.5)                                   # let move_group receive it
+        node.get_logger().info('rack removed from the planning scene')
+    ex.shutdown(timeout_sec=2.0)
+    spinner.join(2.0)
+    node.destroy_node()
+    rclpy.try_shutdown()
 
 
 if __name__ == '__main__':

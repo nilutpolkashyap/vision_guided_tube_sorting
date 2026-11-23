@@ -1,26 +1,24 @@
-# Hand-eye calibration of the wrist RealSense D405: end_effector_link -> camera_link.
-# Read by launch/bringup.launch.py and launch/hand_eye_calibration.launch.py.
-# Written by scripts/auto_hand_eye.py when a calibration is adopted (the previous file is kept
-# next to it as hand_eye.prev_<date>.yaml). Edit by hand only if you know why.
+# DEFAULT calibration, used when no bot:= is given (read by bringup.launch.py and stack.launch.py).
+# Currently a copy of hand_eye_setups/bot2.yaml. Prefer naming the bot: stack.launch.py bot:=bot3
+# (= hand_eye_setups/bot3.yaml). auto_hand_eye.py writes this file when a calibration is adopted.
+# BOT 2: hand-eye calibration end_effector_link -> camera_link of the HW7 arm + camera
+# (the values hard-coded in grasp_hw7/launch/grasp_hw7.launch.py, HAND_EYE). Use: stack.launch.py bot:=bot2
 parent: end_effector_link
 child: camera_link
-x: 0.05830
-y: -0.00807
-z: 0.04875
-qx: -0.705935
-qy: 0.010419
-qz: -0.708200
-qw: 0.000934
+x: -0.06430
+y: 0.00378
+z: 0.04607
+qx: 0.022083
+qy: -0.700712
+qz: 0.020913
+qw: 0.712795
 # provenance
-date: '2026-11-20 22:28'
-method: park
-samples: 10
-spread_mean_mm: 3.84
-spread_max_mm: 6.82
-rotation_spread_deg: 0.67
-source: scripts/hand_eye_samples/20261120_221307/samples.json
+date: 'before 2026-11-19 (HW7)'
+method: manual (rbe_vbm_test/tools/hand_eye_calibration.py)
 note: >-
-  First automatic run (HW7 marker, id 0, 100 mm). 8.2 mm / 0.46 deg from the previous manual
-  calibration (x 0.06020 y -0.00902 z 0.05666 q 0.707211 -0.010456 0.706921 0.002608, 17 samples,
-  4.4 / 8.5 mm). The ~3.6 deg table tilt seen in base_link is NOT in this transform: it is in the
-  base / table / arm kinematics (table and base vary 1-2 deg across the table).
+  Bot 2 = the arm + camera used for HW7. Compared with Bot 1 (bot1.yaml) the camera sits on the
+  other side of the wrist (x -64 vs +58 mm) with the image rolled ~176 deg, so which side of the
+  gripper the camera sees flips between the bots (rack_layout.choose_yaw handles it).
+# bot setup (read by stack.launch.py and scripts/session.py)
+camera_profile: '1280,720,30'   # RealSense on USB 3 (superspeed)
+table_flat: true         # plate normal = base_link z; vision measures only the plate height

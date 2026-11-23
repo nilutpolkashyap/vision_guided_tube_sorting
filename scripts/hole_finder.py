@@ -424,6 +424,14 @@ def rack_cell_states(fit, drop_mask, K, depth=None, rgb=None, rack=RACK):
     return cells
 
 
+FX_TUNED = 245.0      # px: focal length of the 480x270 stream the pixel kernels were tuned on
+
+
+def kpx(K, n):
+    """Odd kernel size: ``n`` px at the tuned resolution, scaled to this camera's focal length."""
+    return max(3, int(round(n * K[0, 0] / FX_TUNED)) | 1)
+
+
 def pit_mask(depth, K, roi, params=HOLE):
     """Depth "pits" (holes) inside ``roi`` (uint8 mask): (mask uint8 0/255, rim depth map),
     or None if the ROI has too little depth.
@@ -452,7 +460,7 @@ def pit_mask(depth, K, roi, params=HOLE):
     if not p['invalid_is_deep']:
         mask[~valid] = 0
     mask[~in_roi] = 0
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((kpx(K, 3),) * 2, np.uint8))
     return mask, rim
 
 
@@ -487,7 +495,7 @@ def find_hole_near(rgb, depth, K, uv_pred, radius_px, params=HOLE, rack=RACK):
     if len(vals) < 50:
         return None, dbg
     dark = ((grey < np.percentile(vals, 60)) & (roi > 0)).astype(np.uint8) * 255
-    dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((kpx(K, 3),) * 2, np.uint8))
     n, lab, stats, cents = cv2.connectedComponentsWithStats(dark)
     if n <= 1:
         return None, dbg
@@ -496,7 +504,8 @@ def find_hole_near(rgb, depth, K, uv_pred, radius_px, params=HOLE, rack=RACK):
         k = 1 + int(np.argmin(np.hypot(cents[1:, 0] - c0[0], cents[1:, 1] - c0[1])))
     region = (lab == k).astype(np.uint8) * 255
     u, v = cents[k]
-    ring = cv2.dilate(region, np.ones((15, 15), np.uint8)) & ~cv2.dilate(region, np.ones((5, 5), np.uint8))
+    ring = (cv2.dilate(region, np.ones((kpx(K, 15),) * 2, np.uint8))
+            & ~cv2.dilate(region, np.ones((kpx(K, 5),) * 2, np.uint8)))
     zr = depth[(ring > 0) & (depth > 0)]
     if len(zr) < 10:
         return None, dbg

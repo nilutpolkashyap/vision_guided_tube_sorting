@@ -6,21 +6,23 @@ base_link -> rack). Typical round:
 
     python3 pregrasp_check.py view       # gripper open; 15 cm above the saved viewing pose, then
                                          # a slow straight descent into it (marker in view)
-    python3 pregrasp_check.py plan       # NO motion: pick the hole, compute the pre-grasp pose + IK,
-                                         # save it to pregrasp_plan.json
+    python3 pregrasp_check.py plan [--cell r0c1]   # NO motion: the cell's pre-grasp pose + IK, its
+                                         # reference cell and the gripper yaw -> pregrasp_plan.json
     python3 pregrasp_check.py home       # gripper open; straight lift if low, then the HW7 home pose
     python3 pregrasp_check.py go         # close the gripper, move to the saved pre-grasp pose
 
     python3 pregrasp_check.py saveview   # store the current joints as the viewing pose
-    plan --target far_first              # farthest reachable hole instead of the nearest corner
     go --gripper 0.43                    # finger position to use before moving (0.01 open .. 0.80)
 
 A table box (top 1 cm below base_link) is added to the planning scene; every move runs at
 10 % velocity / acceleration scaling.
 
+Cells (rack_layout.py): 8 rows along the long side, r0 nearest the robot, 3 columns; fill order
+r0c0, r0c1, r0c2, r1c0, ...; the reference of rNcX is r(N+1)cX (next row, same column).
 Pre-grasp = the tool pose that would hold a tube (nominal grasp of tube_insertion_baseline)
-with its bottom `approach_height` above the hole's rim, gripper top-down, yawed 45 deg to
-the rack (the baseline's insertion orientation). The tube itself is not modelled.
+with its bottom `approach_height` above the hole's rim, gripper top-down, fingers closing along
+the rack's short side; of the two such yaws, the one that keeps the reference cell in the camera's
+view down to the tube's entry (depends on the hand-eye calibration). The tube is not modelled.
 """
 import argparse
 import json
@@ -44,15 +46,17 @@ from tube_insertion_baseline.moveit_client import MotionError, MoveItClient, OMP
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import hole_finder as hf  # noqa: E402
+import rack_layout as rl  # noqa: E402
+import session  # noqa: E402
 
 PLAN_FILE = os.path.join(HERE, 'pregrasp_plan.json')
 VIEW_FILE = os.path.join(HERE, 'aruco_view_joints.json')
 BASE = 'base_link'
+OPTICAL = 'camera_color_optical_frame'
 # Same values as tube_insertion_baseline/insertion.py
 PAD_OFFSET = 0.010            # finger-pad centre beyond tool_frame
 GRASP_HEIGHT = 0.112          # pad centre above the tube bottom
 APPROACH_HEIGHT = 0.09        # tube bottom above the rim, over the hole
-INSERT_YAW_OFFSET = math.radians(45.0)
 # HW7 home (views_hw7.yaml): end_effector_link pose in base_link, [x y z qx qy qz qw]
 HOME = [0.329, -0.017, 0.391, 1.0, -0.017, -0.012, -0.011]
 # Finger positions stay inside MoveIt's bounds [0, 0.85]: at exactly 0.0 the real finger settles
@@ -82,46 +86,55 @@ def add_table(moveit):
                  check=False)
 
 
-def plan(node, moveit, buffer, target='nearest_corner'):
+def camera_info(node, timeout=15.0):
+    """(K, (width, height)) from the colour camera_info."""
+    from rclpy.qos import qos_profile_sensor_data
+    from sensor_msgs.msg import CameraInfo
+    got = {}
+    sub = node.create_subscription(CameraInfo, hf.INFO_TOPIC, lambda m: got.setdefault('m', m), qos_profile_sensor_data)
+    deadline = time.monotonic() + timeout
+    while 'm' not in got and time.monotonic() < deadline:
+        time.sleep(0.05)
+    node.destroy_subscription(sub)
+    if 'm' not in got:
+        raise RuntimeError(f'no {hf.INFO_TOPIC} (is the camera running?)')
+    m = got['m']
+    return np.array(m.k).reshape(3, 3), (m.width, m.height)
+
+
+def plan(node, moveit, buffer, cell_name='r0c0'):
+    """Pre-grasp over ``cell_name`` (rack_layout numbering) + the reference cell, with the gripper
+    yaw (fingers along the short side) that keeps the reference visible. No motion."""
     T = tf_matrix(buffer, BASE, 'rack')
-    rack_yaw = math.atan2(T[1, 0], T[0, 0])
-    q = geo.tool_orientation(yaw=rack_yaw + INSERT_YAW_OFFSET)
+    layout = rl.Layout(T)
+    cell = rl.parse(cell_name)
+    ref = rl.reference(*cell)
+    if ref is None:
+        raise RuntimeError(f'{cell_name} is in the last row: it has no reference row and stays empty')
+    K, size = camera_info(node)
+    T_tool_opt = tf_matrix(buffer, 'tool_frame', OPTICAL)
+    yaw, view_report = rl.choose_yaw(layout, cell, T_tool_opt, K, size)
+    q = geo.tool_orientation(yaw=yaw)
     tube_in_tool = PAD_OFFSET + GRASP_HEIGHT                     # tool_frame above the tube bottom
-    cells = []
-    for r, c, x, y in hf.rack_cells():
-        rim = (T @ [x, y, 0.0, 1.0])[:3]                         # hole centre on the plate top
-        tool = rim + [0.0, 0.0, APPROACH_HEIGHT + tube_in_tool]
-        cells.append({'row': r, 'col': c, 'rim': rim.tolist(), 'tool': tool.tolist(),
-                      'reach': float(np.hypot(rim[0], rim[1]))})
-    if target == 'nearest_corner':
-        # the rack corner cell closest to the robot base only
-        rows, cols = hf.RACK['rows'] - 1, hf.RACK['cols'] - 1
-        cells = sorted([c for c in cells if c['row'] in (0, rows) and c['col'] in (0, cols)],
-                       key=lambda c: c['reach'])[:1]
-    else:
-        # fill order far_first (slot_routing.yaml): farthest reachable cell first
-        cells.sort(key=lambda c: -c['reach'])
-    chosen, joints, tried = None, None, []
-    for c in cells:
-        try:
-            joints = moveit.best_ik(np.array(c['tool']), q, attempts=8)
-            chosen = c
-            break
-        except MotionError:
-            tried.append(f"r{c['row']}c{c['col']}")
-    if chosen is None:
-        raise RuntimeError(f'no IK solution at the pre-grasp height for {tried}')
-    plan = {'cell': chosen, 'quaternion': [float(v) for v in q], 'rack_yaw_deg': math.degrees(rack_yaw),
+    rim = layout.rim(*cell)
+    tool = rim + [0.0, 0.0, APPROACH_HEIGHT + tube_in_tool]
+    joints = moveit.best_ik(tool, q, attempts=8)                 # MotionError if unreachable
+    plan = {'cell': {'name': rl.label(*cell), 'row': cell[0], 'col': cell[1], 'rim': rim.tolist(),
+                     'tool': tool.tolist(), 'square': layout.square(*cell).tolist()},
+            'reference': {'name': rl.label(*ref), 'row': ref[0], 'col': ref[1], 'rim': layout.rim(*ref).tolist(),
+                          'square': layout.square(*ref).tolist()},
+            'row_direction': layout.row_direction().tolist(), 'rack_normal': layout.normal().tolist(),
+            'quaternion': [float(v) for v in q], 'yaw_deg': math.degrees(yaw), 'rack_yaw_deg': math.degrees(layout.yaw),
+            'view_check': view_report, 'image_size': list(size),
             'tool_above_rim': APPROACH_HEIGHT + tube_in_tool, 'tube_bottom_above_rim': APPROACH_HEIGHT,
-            'ik': joints, 'unreachable_farther': tried, 'rack_T': T.tolist(), 'time': time.time()}
+            'ik': joints, 'rack_T': T.tolist(), 'session': session.load(), 'time': time.time()}
     json.dump(plan, open(PLAN_FILE, 'w'), indent=2)
-    c = chosen
     node.get_logger().info(
-        f"first hole r{c['row']}c{c['col']} ({target}; skipped unreachable: {tried or 'none'}): "
-        f"rim centre ({c['rim'][0]:.3f}, {c['rim'][1]:.3f}, {c['rim'][2]:.3f}) m, "
-        f"pre-grasp tool_frame ({c['tool'][0]:.3f}, {c['tool'][1]:.3f}, {c['tool'][2]:.3f}) m = "
+        f"{rl.label(*cell)} (reference {rl.label(*ref)}): rim centre ({rim[0]:.3f}, {rim[1]:.3f}, {rim[2]:.3f}) m, "
+        f"pre-grasp tool_frame ({tool[0]:.3f}, {tool[1]:.3f}, {tool[2]:.3f}) m = "
         f"{plan['tool_above_rim'] * 1000:.0f} mm above the rim (tube bottom {APPROACH_HEIGHT * 1000:.0f} mm), "
-        f"gripper yaw {math.degrees(rack_yaw + INSERT_YAW_OFFSET):.1f} deg; IK ok -> {PLAN_FILE}")
+        f"gripper yaw {math.degrees(yaw) % 360:.1f} deg (fingers along the short side); view of the reference: "
+        f"{view_report}; IK ok -> {PLAN_FILE}")
 
 
 def home(node, buffer):
@@ -211,8 +224,8 @@ def main():
     ap.add_argument('step', choices=['plan', 'home', 'go', 'saveview', 'view'])
     ap.add_argument('--gripper', type=float, default=GRIPPER_CLOSED,
                     help=f'go: finger position before moving (0 open .. 0.85 closed; default {GRIPPER_CLOSED})')
-    ap.add_argument('--target', choices=['nearest_corner', 'far_first'], default='nearest_corner',
-                    help='plan: which hole (default: the rack corner closest to the robot)')
+    ap.add_argument('--cell', default='r0c0',
+                    help='plan: cell to fill, rack_layout numbering (r0 = row nearest the robot; default r0c0)')
     args = ap.parse_args()
     rclpy.init()
     node = Node('pregrasp_check')
@@ -228,7 +241,7 @@ def main():
             moveit = MoveItClient(node, frame=BASE)
             moveit.wait_for_servers(30.0)
             add_table(moveit)
-            plan(node, moveit, buffer, args.target)
+            plan(node, moveit, buffer, args.cell)
         elif args.step == 'home':
             home(node, buffer)
         elif args.step == 'saveview':

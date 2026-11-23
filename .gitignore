@@ -60,3 +60,6 @@ scripts/hand_eye_poses.json
 scripts/hand_eye_samples/
 scripts/hand_eye_result.txt
 kinova_gen3_lite_bringup/config/hand_eye.prev_*.yaml
+kinova_gen3_lite_bringup/config/hand_eye_setups/*.prev_*.yaml
+scripts/captures/
+kinova_gen3_lite_bringup/config/session.yaml

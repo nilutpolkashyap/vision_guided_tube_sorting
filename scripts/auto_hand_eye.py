@@ -10,14 +10,17 @@ STANDALONE (nothing else running; it starts and stops everything itself):
     python3 auto_hand_eye.py                 # launch arm + MoveIt + RViz + camera, calibrate, ask to adopt
     python3 auto_hand_eye.py --robot-ip 192.168.1.10 --no-rviz
     python3 auto_hand_eye.py --use-running   # use a stack that is already up instead of launching one
+    python3 auto_hand_eye.py --bot bot3      # calibrate Bot 3: adopting writes config/hand_eye_setups/bot3.yaml
 
-  1. launches kinova_gen3_lite_bringup/launch/hand_eye_calibration.launch.py (driver, MoveIt, RViz,
-     RealSense, hand-eye TF from config/hand_eye.yaml); its output goes to the run's stack log;
+  1. launches kinova_gen3_lite_bringup/launch/stack.launch.py (driver, MoveIt, RViz, RealSense,
+     hand-eye TF of the bot: hand_eye_setups/<bot>.yaml if it exists, else config/hand_eye.yaml;
+     only a starting guess); its output goes to the run's stack log;
   2. waits for MoveIt, camera frames and TF; if the marker is not in view, offers to move to the last
      calibration's start pose, otherwise waits while you move the arm (RViz or joystick);
   3. plans the views (no motion), asks before moving, collects, solves;
-  4. shows the quality and asks whether to adopt: adopting writes config/hand_eye.yaml (the previous
-     file is kept as hand_eye.prev_<date>.yaml), which every launch reads from then on;
+  4. shows the quality and asks whether to adopt: adopting writes hand_eye_setups/<bot>.yaml with
+     --bot (stack.launch.py bot:=<bot> reads it), else config/hand_eye.yaml (the default); the
+     previous file is kept next to it as <name>.prev_<date>.yaml;
   5. shuts the whole stack down (also on Ctrl-C or an error).
   Everything is logged to scripts/hand_eye_samples/logs/<date>_run.log (+ _stack.log).
 
@@ -83,8 +86,14 @@ SAMPLES_DIR = os.path.join(HERE, 'hand_eye_samples')
 RESULT_FILE = os.path.join(HERE, 'hand_eye_result.txt')
 LOG_DIR = os.path.join(SAMPLES_DIR, 'logs')
 BRINGUP = os.path.normpath(os.path.join(HERE, '..', 'kinova_gen3_lite_bringup'))
-LAUNCH_FILE = os.path.join(BRINGUP, 'launch', 'hand_eye_calibration.launch.py')
+LAUNCH_FILE = os.path.join(BRINGUP, 'launch', 'stack.launch.py')
 HAND_EYE_YAML = os.path.join(BRINGUP, 'config', 'hand_eye.yaml')
+SETUPS_DIR = os.path.join(BRINGUP, 'config', 'hand_eye_setups')
+
+
+def calibration_file(bot):
+    """The calibration file of ``bot`` (hand_eye_setups/<bot>.yaml), or the default hand_eye.yaml."""
+    return os.path.join(SETUPS_DIR, f'{bot}.yaml') if bot else HAND_EYE_YAML
 GOOD = {'samples': 8, 'mean_mm': 5.0, 'max_mm': 10.0}   # adopt only above this quality
 
 DISTANCES = (0.26, 0.34)            # m, camera to marker centre
@@ -421,12 +430,14 @@ def stack_processes():
 
 
 class Stack:
-    """`ros2 launch hand_eye_calibration.launch.py` in its own process group, stopped as a whole."""
+    """`ros2 launch stack.launch.py` in its own process group, stopped as a whole."""
 
-    def __init__(self, robot_ip, rviz, log_path):
+    def __init__(self, robot_ip, rviz, log_path, camera_profile, bot=''):
         self.log = open(log_path, 'a')
+        extra = [f'bot:={bot}'] if bot and os.path.exists(calibration_file(bot)) else []
         self.proc = subprocess.Popen(['ros2', 'launch', LAUNCH_FILE, f'robot_ip:={robot_ip}',
-                                      f'launch_rviz:={"true" if rviz else "false"}'],
+                                      f'launch_rviz:={"true" if rviz else "false"}',
+                                      f'camera_profile:={camera_profile}'] + extra,
                                      stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
         self.pgid = os.getpgid(self.proc.pid)
 
@@ -498,25 +509,27 @@ def wait_for_marker(node, cam, moveit, args, log):
             shown = time.monotonic()
 
 
-def adopt(result, log):
-    """Write config/hand_eye.yaml (keeping the old file); every launch reads it from now on."""
+def adopt(result, log, bot=''):
+    """Write the bot's calibration file (keeping the old one next to it as <name>.prev_<date>.yaml)."""
     stamp = datetime.datetime.now()
-    if os.path.exists(HAND_EYE_YAML):
-        backup = os.path.join(os.path.dirname(HAND_EYE_YAML), f'hand_eye.prev_{stamp:%Y%m%d_%H%M%S}.yaml')
-        shutil.copy2(HAND_EYE_YAML, backup)
+    path = calibration_file(bot)
+    if os.path.exists(path):
+        backup = path[:-5] + f'.prev_{stamp:%Y%m%d_%H%M%S}.yaml'
+        shutil.copy2(path, backup)
         log.info(f'previous calibration kept as {backup}')
-    lines = ['# Hand-eye calibration of the wrist RealSense D405: end_effector_link -> camera_link.',
-             '# Read by launch/bringup.launch.py and launch/hand_eye_calibration.launch.py.',
-             '# Written by scripts/auto_hand_eye.py (previous files: hand_eye.prev_<date>.yaml).',
+    who = f'{bot.upper()}: ' if bot else 'DEFAULT calibration: '
+    use = f'stack.launch.py bot:={bot}' if bot else 'bringup.launch.py / stack.launch.py without bot:='
+    lines = [f'# {who}hand-eye calibration end_effector_link -> camera_link (wrist camera). Use: {use}',
+             '# Written by scripts/auto_hand_eye.py (previous versions: <name>.prev_<date>.yaml next to this file).',
              f'parent: {EE}', f'child: {CAMERA_LINK}']
     lines += [f'{k}: {result[k]:.5f}' for k in ('x', 'y', 'z')]
     lines += [f'{k}: {result[k]:.6f}' for k in ('qx', 'qy', 'qz', 'qw')]
     lines += ['# provenance', f"date: '{stamp:%Y-%m-%d %H:%M}'"]
     lines += [f'{k}: {result[k]}' for k in ('method', 'samples', 'collected', 'spread_mean_mm', 'spread_max_mm',
                                              'rotation_spread_deg', 'source')]
-    with open(HAND_EYE_YAML, 'w') as f:
+    with open(path, 'w') as f:
         f.write('\n'.join(lines) + '\n')
-    log.info(f'ADOPTED -> {HAND_EYE_YAML}')
+    log.info(f'ADOPTED -> {path}')
 
 
 def run(args):
@@ -530,7 +543,8 @@ def run(args):
             print(f'A robot/camera stack is already running: {", ".join(running)}.\n'
                   'Stop it first (this script launches its own), or pass --use-running.')
             return 1
-        stack = Stack(args.robot_ip, not args.no_rviz, os.path.join(LOG_DIR, f'{stamp}_stack.log'))
+        stack = Stack(args.robot_ip, not args.no_rviz, os.path.join(LOG_DIR, f'{stamp}_stack.log'),
+                      args.camera_profile, args.bot)
     rclpy.init()
     node = Node('auto_hand_eye')
     log = Log(node)
@@ -543,9 +557,12 @@ def run(args):
     spinner.start()
     code = 0
     try:
-        with open(HAND_EYE_YAML) as f:
+        current = calibration_file(args.bot) if os.path.exists(calibration_file(args.bot)) else HAND_EYE_YAML
+        if args.bot and current == HAND_EYE_YAML:
+            log.info(f'{args.bot}: no calibration yet ({calibration_file(args.bot)}); starting from the default')
+        with open(current) as f:
             log.info(f'calibration in use: {" ".join(l for l in f.read().splitlines() if l[:2] in ("x:", "y:", "z:"))} '
-                     f'({HAND_EYE_YAML})')
+                     f'({current})')
         if stack:
             log.info(f'launched the stack (pid {stack.proc.pid}), output -> {stack.log.name}')
         log.info('waiting for MoveIt ...')
@@ -569,9 +586,9 @@ def run(args):
         if result['good']:
             log.info(f'quality OK (>= {GOOD["samples"]} samples, mean < {GOOD["mean_mm"]} mm, '
                      f'max < {GOOD["max_mm"]} mm)')
-            if args.adopt or ask('Adopt this calibration (write config/hand_eye.yaml, used by every launch '
-                                 'from now on)?', False):
-                adopt(result, log)
+            target = os.path.relpath(calibration_file(args.bot), BRINGUP)
+            if args.adopt or ask(f'Adopt this calibration (write {target})?', False):
+                adopt(result, log, args.bot)
                 if args.use_running:
                     log.warn('the running stack still publishes the old transform: restart it to use the new one')
             else:
@@ -612,7 +629,9 @@ def main():
     ap.add_argument('--resume', action='store_true', help='collect: continue the latest collection')
     ap.add_argument('--samples', help='solve: a samples.json (default: the latest collection)')
     ap.add_argument('--robot-ip', default='192.168.1.10', help='run: Kinova IP')
+    ap.add_argument('--bot', default='', help='run: bot being calibrated (bot1, bot2, bot3 ...): its file in hand_eye_setups/')
     ap.add_argument('--no-rviz', action='store_true', help='run: launch without RViz')
+    ap.add_argument('--camera-profile', default='1280,720,30', help='run: D405 "width,height,fps" (848,480,30 on USB 2)')
     ap.add_argument('--use-running', action='store_true', help='run: use the stack that is already up')
     ap.add_argument('--yes', action='store_true', help='run: answer yes to the motion prompts')
     ap.add_argument('--adopt', action='store_true', help='run: adopt the result without asking (if good)')
