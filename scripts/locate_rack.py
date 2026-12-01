@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Locate the rack once from its ArUco marker and save the pose for this bot (step 1 of 2).
 
-    python3 locate_rack.py                 # arm already where the camera sees the marker
-    python3 locate_rack.py --go-view       # first move to this bot's saved viewing pose (10 % speed)
-    python3 locate_rack.py --dry-run       # measure and print, save nothing
+    python3 scripts/locate_rack.py                 # arm already where the camera sees the marker
+    python3 scripts/locate_rack.py --go-view       # first move to this bot's saved viewing pose (10 % speed)
+    python3 scripts/locate_rack.py --dry-run       # measure and print, save nothing
 
 Measures the marker on --frames camera frames (the arm must be still), converts each to the rack
 pose in base_link (table flat on Bots 2 / 3: only x, y, yaw from the marker, the plate height from its
@@ -163,7 +163,10 @@ def main():
                     'method': f'locate_rack.py: aruco id {rv.MARKER["id"]}, {len(Ts)} frames, spread {spread:.2f} mm, '
                               f'reproj {np.mean(errs):.2f} px, table {"flat" if flat else "from the marker"}'}
             path = session.save_rack_pose(pose, bot, f'# {bot}: rack pose in base_link (plate-top centre), saved by '
-                                                     'locate_rack.py. Read by rack_aruco_viz.py --fixed saved.\n')
+                                                     'locate_rack.py. Read by rack_aruco_viz.py --fixed saved\n'
+                                                     '# (started by stack.launch.py). Valid only while the rack stays '
+                                                     f'where it was on {pose["measured"][:10]};\n# if it moves, re-run '
+                                                     '`python3 scripts/locate_rack.py` from the project root.\n')
             log.info(f'SAVED {path}')
             names = [f'joint_{i}' for i in range(1, 7)]
             arm = {n: float(joints[n]) for n in names} if all(n in joints for n in names) else None

@@ -1,17 +1,17 @@
 """Project robot stack: Kinova Gen3 Lite driver + MoveIt (+ RViz), RealSense D405, hand-eye TF.
 
-    ros2 launch kinova_gen3_lite_bringup stack.launch.py
+    ros2 launch kinova_gen3_lite_bringup stack.launch.py                # Bot 3 (the default bot)
     ros2 launch kinova_gen3_lite_bringup stack.launch.py launch_rviz:=false robot_ip:=192.168.1.10
-    ros2 launch kinova_gen3_lite_bringup stack.launch.py bot:=bot3      # config/hand_eye_setups/bot3.yaml
-    ros2 launch kinova_gen3_lite_bringup stack.launch.py hand_eye_file:=<any calibration yaml>
+    ros2 launch kinova_gen3_lite_bringup stack.launch.py bot:=bot2      # config/hand_eye_setups/bot2.yaml
+    ros2 launch kinova_gen3_lite_bringup stack.launch.py bot:= hand_eye_file:=<any calibration yaml>
     ros2 launch kinova_gen3_lite_bringup stack.launch.py camera_profile:=848,480,30   # override (e.g. USB 2)
 
 Started by scripts/auto_hand_eye.py for the standalone calibration; use it for the other scripts
 too (instead of the HW7 launch, which publishes its own, hard-coded hand-eye transform).
 
 hand-eye: end_effector_link -> camera_link of the bot in use: config/hand_eye_setups/<bot>.yaml with
-bot:=..., else hand_eye_file:=..., else config/hand_eye.yaml (the default). The bots get swapped
-between sessions, so name the bot. Camera: colour + depth at camera_profile (default 1280x720 at 30 Hz, needs
+bot:=... (default bot3, the arm in use), or with bot:= (empty) hand_eye_file:=... (default
+config/hand_eye.yaml). Camera: colour + depth at camera_profile (default 1280x720 at 30 Hz, needs
 USB 3), depth aligned to colour, no decimation (full resolution for the hole / square fits).
 The bot file can carry the bot's camera_profile and table_flat (true: the table is level in
 base_link, so the scripts take the plate normal as base_link z).
@@ -19,7 +19,7 @@ base_link, so the scripts take the plate normal as base_link z).
 Rack (rack:=...): saved (default) = if config/rack_poses/<bot>.yaml exists, start
 scripts/rack_aruco_viz.py --fixed saved (TF base_link -> rack, RViz geometry, collision object; the rack is
 taped down, so no marker each run); aruco = rack_aruco_viz.py with the marker (live); none = neither.
-Re-measure the saved pose with `rack_aruco_viz.py --save` when the rack or the arm's mount moves.
+Re-measure the saved pose with `python3 scripts/locate_rack.py` when the rack or the arm's mount moves.
 
 Writes config/session.yaml (gitignored): which bot / calibration file this stack runs with,
 table_flat and the camera profile. The scripts read it through scripts/session.py.
@@ -127,8 +127,9 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('robot_ip', default_value='192.168.1.10'),
         DeclareLaunchArgument('launch_rviz', default_value='true'),
-        DeclareLaunchArgument('bot', default_value='',
-                              description='bot in use: bot1, bot2, ... = config/hand_eye_setups/<bot>.yaml'),
+        DeclareLaunchArgument('bot', default_value='bot3',
+                              description='bot in use (default bot3) = config/hand_eye_setups/<bot>.yaml; '
+                                          'empty: use hand_eye_file'),
         DeclareLaunchArgument('hand_eye_file', default_value=HAND_EYE_FILE,
                               description='hand-eye calibration yaml (default: the active config/hand_eye.yaml)'),
         DeclareLaunchArgument('camera_profile', default_value='',

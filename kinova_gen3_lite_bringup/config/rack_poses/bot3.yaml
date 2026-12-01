@@ -1,10 +1,13 @@
-# BOT 3: the rack's pose in base_link (taped to the table, 2026-11-22), measured once with the end-face
-# ArUco marker (rack_aruco_viz.py, 10 detections averaged, reprojection 0.25 px, table flat).
-# Used by rack_aruco_viz.py --fixed saved (started by stack.launch.py bot:=bot3 by default).
-# Re-measure if the rack or the arm's mount moves: rack_aruco_viz.py --save
-x: 0.465738          # m, plate-top centre
-y: -0.279970
-z: 0.028393          # plate top in base_link (the arm stands on a ~40 mm mount; plate top ~68 mm above the table)
-yaw_deg: -19.947
-measured: '2026-11-22 22:44'
-method: aruco marker id 1, 10 averaged
+# bot3: rack pose in base_link (plate-top centre), saved by locate_rack.py. Read by rack_aruco_viz.py --fixed saved
+# (started by stack.launch.py), so the launch shows this rack in RViz / MoveIt and insert_tube.py plans from it.
+# DISCLAIMER: valid only for the rack where it was on 2026-11-30 (taped down, marker id 0). If the rack or the
+# arm's mount has moved, re-measure from the project root:
+#   python3 scripts/locate_rack.py --marker-id 0 --plate-z 0.0284     (rack with marker id 0)
+#   python3 scripts/locate_rack.py                                     (rack with marker id 1)
+x: 0.370063
+y: -0.234562
+z: 0.0284
+yaw_deg: -18.94
+measured: 2026-11-30 19:00
+method: 'locate_rack.py: aruco id 0, 15 frames, spread 0.40 mm, reproj 1.16 px, table
+  flat'

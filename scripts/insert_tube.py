@@ -4,9 +4,9 @@
 Start: arm anywhere safe (e.g. home), the tube already gripped (finger pads ~112 mm above the tube
 bottom), the stack running (stack.launch.py bot:=<bot>, which publishes the saved rack pose).
 
-    python3 insert_tube.py                      # r0c0
-    python3 insert_tube.py --cell r1c2
-    python3 insert_tube.py --cell r0c1 --no-release      # stop over the hole, fingers closed
+    python3 scripts/insert_tube.py                      # r0c0
+    python3 scripts/insert_tube.py --cell r1c2
+    python3 scripts/insert_tube.py --cell r0c1 --no-release      # stop over the hole, fingers closed
 
 Steps (all straight-down, gripper level, <= 10 % speed):
   1. plan   pre-insertion pose over the cell (tube bottom 90 mm above the rim), reference = next row
