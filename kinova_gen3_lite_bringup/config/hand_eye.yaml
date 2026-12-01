@@ -1,24 +1,35 @@
-# DEFAULT calibration, used when no bot:= is given (read by bringup.launch.py and stack.launch.py).
-# Currently a copy of hand_eye_setups/bot2.yaml. Prefer naming the bot: stack.launch.py bot:=bot3
-# (= hand_eye_setups/bot3.yaml). auto_hand_eye.py writes this file when a calibration is adopted.
-# BOT 2: hand-eye calibration end_effector_link -> camera_link of the HW7 arm + camera
-# (the values hard-coded in grasp_hw7/launch/grasp_hw7.launch.py, HAND_EYE). Use: stack.launch.py bot:=bot2
+# DEFAULT calibration (end_effector_link -> camera_link), used when no bot is named: bringup.launch.py, and
+# stack.launch.py with bot:= (empty). stack.launch.py itself defaults to bot:=bot3 = hand_eye_setups/bot3.yaml.
+# Currently a COPY of hand_eye_setups/bot3.yaml (Bot 3, the arm in use); keep the two in step.
+# auto_hand_eye.py without --bot writes this file when a calibration is adopted.
 parent: end_effector_link
 child: camera_link
-x: -0.06430
-y: 0.00378
-z: 0.04607
-qx: 0.022083
-qy: -0.700712
-qz: 0.020913
-qw: 0.712795
+x: 0.04956
+y: -0.00803
+z: 0.03902
+qx: 0.713902
+qy: -0.012284
+qz: 0.700115
+qw: 0.005678
 # provenance
-date: 'before 2026-11-19 (HW7)'
-method: manual (rbe_vbm_test/tools/hand_eye_calibration.py)
+date: '2026-11-19 (re-checked; converted 2026-11-22)'
+method: inherited from an earlier course-project calibration, re-checked with a marker and a chessboard
+check_marker_held_out_mm: 4.89      # marker 3.77 / 4.06 / 1.37 mm std, max 8.9 mm
+check_board_held_out_mm: 8.25       # max 12.6 mm (factory intrinsics)
+alternative_not_applied: >-
+  Their marker-only solve (all samples), held out 4.06 mm vs 4.89 mm for the one in use; their
+  marker and board results agree to 4.2 mm / 0.16 deg, and both sit ~10 mm from the one in use
+  (along their tool y = our ee x). Converted: x 0.05894 y -0.00830 z 0.04194
+  q 0.699710 -0.000917 0.714421 0.002652. Kept out because their notes keep the one in use.
+intrinsics: >-
+  factory (camera_info) are used, held-out reprojection 0.245 px at 848x480; their own calibration
+  was not better. At 1280x720 the driver's camera_info gives the matching K.
 note: >-
-  Bot 2 = the arm + camera used for HW7. Compared with Bot 1 (bot1.yaml) the camera sits on the
-  other side of the wrist (x -64 vs +58 mm) with the image rolled ~176 deg, so which side of the
-  gripper the camera sees flips between the bots (rack_layout.choose_yaw handles it).
+  Their conclusion: the target position scatters 3-14 mm between camera poses, not explained by a
+  rigid hand-eye offset; arm kinematics is the leading suspect. Plan for a few mm view-to-view.
 # bot setup (read by stack.launch.py and scripts/session.py)
 camera_profile: '1280,720,30'   # RealSense on USB 3 (superspeed)
 table_flat: true         # plate normal = base_link z; vision measures only the plate height
+# The arm stands on a mount: base_link is ~34-40 mm above the table (user 2026-11-22: plate top 68 mm above the
+# table, the ArUco gives plate top z 0.028-0.034 in base_link). MoveIt's table box (pregrasp_check.add_table, top
+# at base z 0) is therefore that much above the real table: conservative, harmless.
