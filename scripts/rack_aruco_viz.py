@@ -41,6 +41,7 @@ from collections import deque
 
 import cv2
 import numpy as np
+import yaml
 import rclpy
 from rclpy.signals import SignalHandlerOptions
 from geometry_msgs.msg import Point, Pose, TransformStamped
@@ -48,7 +49,7 @@ from moveit_msgs.msg import CollisionObject
 from rclpy.duration import Duration
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
 from shape_msgs.msg import Mesh, MeshTriangle
@@ -205,7 +206,9 @@ class RackViz(Node):
         self.K = None
         if fixed is None:
             self.create_subscription(CameraInfo, hf.INFO_TOPIC, self.on_info, qos_profile_sensor_data)
-            self.create_subscription(Image, hf.COLOR_TOPIC, self.on_image, qos_profile_sensor_data)
+            # reliable: best-effort 1280x720 images lose fragments (2 Hz instead of ~23 Hz, Bot 3 2026-11-23)
+            self.create_subscription(Image, hf.COLOR_TOPIC, self.on_image,
+                                     QoSProfile(depth=2, reliability=ReliabilityPolicy.RELIABLE))
         self.history = deque(maxlen=10)
         self.rack_T = None
         self.lock = threading.Lock()
@@ -279,6 +282,33 @@ class RackViz(Node):
                                        f'yaw {yaw:.1f} deg (reproj {err:.2f} px, {len(self.history)} averaged)')
         finally:
             self.busy = False
+
+    def watch_saved(self, path):
+        """--fixed saved: reload the pose when the file changes (locate_rack.py re-measured the rack)."""
+        self._saved = (path, os.path.getmtime(path))
+
+        def check():
+            p, mtime = self._saved
+            try:
+                m = os.path.getmtime(p)
+            except OSError:
+                return
+            if m == mtime:
+                return
+            self._saved = (p, m)
+            try:
+                with open(p) as f:
+                    t = yaml.safe_load(f)
+                float(t['x']), float(t['y']), float(t['z']), float(t['yaw_deg'])
+            except Exception as e:                     # half-written: try again next second
+                self._saved = (p, mtime)
+                self.get_logger().warn(f'could not read {p} yet: {e}')
+                return
+            with self.lock:
+                self.rack_T = fixed_pose(t['x'], t['y'], t['z'], math.radians(t['yaw_deg']))
+            self.get_logger().info(f'saved rack pose changed ({p}): x {t["x"]:.4f} y {t["y"]:.4f} z {t["z"]:.4f} m, '
+                                   f'yaw {t["yaw_deg"]:.2f} deg')
+        self.create_timer(1.0, check)
 
     def publish_tf(self):
         with self.lock:
@@ -439,6 +469,8 @@ def main():
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = RackViz(collision=not args.no_collision, flat=flat, fixed=fixed,
                    save_bot=sess['bot'] if args.save and fixed is None else None)
+    if args.fixed == 'saved':
+        node.watch_saved(session.rack_pose_file(sess['bot']))
     if fixed is not None and args.prior_error != '0,0,0':
         node.get_logger().warn(f'prior error injected: {args.prior_error} (dx mm, dy mm, dyaw deg)')
     node.get_logger().info(session.describe(sess) + ('' if flat else ' -> rack tilt from the marker'))

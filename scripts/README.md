@@ -1,5 +1,19 @@
 # Real-robot scripts (Kinova Gen3 Lite + wrist RealSense D405)
 
+## Tube insertion: a session
+
+```
+ros2 launch kinova_gen3_lite_bringup stack.launch.py bot:=bot3   # driver, MoveIt + RViz, camera, saved rack pose
+python3 locate_rack.py            # ONLY when the rack was moved: marker in view -> measure, save, reach check (rows 0-1)
+                                  # (a rack with marker id 0: --marker-id 0 --plate-z 0.0284)
+python3 pregrasp_check.py home --keep-gripper   # load the tube, close the gripper
+python3 insert_tube.py --cell r0c0   # plan, go (35 mm higher), IBVS 90/40/10 mm (2 mm), release, lift, home
+```
+
+Setup on a new machine and troubleshooting: the top-level `README.md`. The rack pose lives in `kinova_gen3_lite_bringup/config/rack_poses/<bot>.yaml`; the stack's
+`rack_aruco_viz.py --fixed saved` publishes it (TF `rack`, RViz, MoveIt collision object) and picks up a
+re-measured file by itself. `insert_tube.py` opens a live view of the servo (`/ibvs/image`).
+
 Standalone Python scripts, run inside the ROS 2 Jazzy environment with the workspace sourced
 (`source /opt/ros/jazzy/setup.bash && source install/setup.bash`).
 
@@ -7,7 +21,8 @@ Standalone Python scripts, run inside the ROS 2 Jazzy environment with the works
 |---|---|
 | `hole_finder.py` | Finds the empty rack cells in the RGB-D feed: table segmented out by wood colour, CAD rack fitted onto the rack's top plane, each cell classified empty / occupied. Starts the RealSense driver itself if no camera is publishing. `--snapshot file.npz` runs offline. |
 | `rack_aruco_viz.py` | Locates the rack from the ArUco marker on its end face (`DICT_4X4_50`, id 1) and shows the CAD rack in RViz: TF `base_link -> rack`, MarkerArray `/rack_geometry`, MoveIt collision object `rack`. Rack taped down: `--save` measures it once with the marker and saves `config/rack_poses/<bot>.yaml`; `--fixed saved` publishes that pose with no marker (`stack.launch.py bot:=<bot>` starts it by default, `rack:=aruco` for the live marker, `rack:=none` for neither). |
-| `insert_tube.py` | One tube into one cell, start to finish: `plan` → `go` (gripper untouched) → staged IBVS on the reference square (`--heights 90,40,10`, tube bottom mm above the rim) → open the gripper over the hole → lift. Start with the tube gripped. `--cell r1c2`, `--no-release`. |
+| `locate_rack.py` | Step 1 when the rack is moved: with the marker (id 1) in view, measures the rack over 15 frames, rejects an inconsistent measurement, saves `config/rack_poses/<bot>.yaml` (backup kept) and this arm pose as the bot's viewing pose (`--go-view` next time), then checks which cells are reachable (no motion; `--check` default the first two rows, `all` for the 21). `rack_aruco_viz.py --fixed saved` (started by the stack) picks up the new file by itself. |
+| `insert_tube.py` | One tube into one cell, start to finish: `plan` → `go` (gripper untouched) → staged IBVS on the reference square (`--heights 90,40,10`, tube bottom mm above the rim) → open the gripper over the hole → lift → home. Start with the tube gripped; `go` stops `--approach-raise-mm` (35) higher and descends to the first stage; every stage converges to 2 mm (`--stage-tol-mm`, `--tol-mm`). `--cell r1c2`, `--no-release`, `--release-to 0.5`. Opens a live view of the servo (`servo_view.py`: camera image with the target square, the measured one, the prior and the error, topic `/ibvs/image`; `--no-view` to skip). |
 | `pregrasp_check.py` | Moves the arm above a rack cell, one step per call: `view`, `plan [--cell r0c1]` (no motion), `home`, `go`. The plan picks the gripper yaw (fingers along the short side) that keeps the reference cell in view. Needs `rack_aruco_viz.py` running. |
 | `ibvs_preinsert.py` | Closed-loop correction of the pre-insertion pose: measures the hole top-down (depth pit + RGB) and runs look-and-move IBVS toward where the hole must appear when the tool is exactly above it. `detect` (no motion), `servo`. |
 | `auto_hand_eye.py` | Standalone hand-eye calibration: `python3 auto_hand_eye.py` launches the arm, MoveIt, RViz and the camera (`kinova_gen3_lite_bringup/launch/stack.launch.py`), moves through ~10-18 views of a flat table marker (asks first), solves, asks to adopt, and shuts everything down. With `--bot bot3`, adopting writes `kinova_gen3_lite_bringup/config/hand_eye_setups/bot3.yaml` (read by `stack.launch.py bot:=bot3`); without it, the default `config/hand_eye.yaml`. Logs: `scripts/hand_eye_samples/logs/`. Single steps `poses` / `collect [--resume]` / `solve` work on a running stack. |

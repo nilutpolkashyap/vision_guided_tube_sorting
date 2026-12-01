@@ -47,9 +47,12 @@ def load_rack_pose(bot=None):
 def save_rack_pose(pose, bot=None, header=''):
     path = rack_pose_file(bot)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    if os.path.exists(path):
-        os.replace(path, path.replace('.yaml', time.strftime('.prev_%Y%m%d_%H%M%S.yaml')))
-    with open(path, 'w') as f:
+    if os.path.exists(path):                       # keep the previous one
+        with open(path) as f, open(path.replace('.yaml', time.strftime('.prev_%Y%m%d_%H%M%S.yaml')), 'w') as g:
+            g.write(f.read())
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
         f.write(header)
         yaml.safe_dump(pose, f, sort_keys=False)
+    os.replace(tmp, path)                          # atomic: a reader never sees a half-written file
     return path

@@ -18,6 +18,8 @@
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>realsense2_camera</exec_depend>
+  <exec_depend>rqt_image_view</exec_depend>
+  <exec_depend>message_filters</exec_depend>
 
   <exec_depend>kinova_gen3_lite_description</exec_depend>
   <exec_depend>kinova_gen3_lite_moveit_config</exec_depend>

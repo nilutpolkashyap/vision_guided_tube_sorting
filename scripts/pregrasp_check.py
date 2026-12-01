@@ -201,7 +201,7 @@ def view(node, buffer):
     node.get_logger().info('at the viewing pose')
 
 
-def go(node, buffer, gripper=GRIPPER_CLOSED):
+def go(node, buffer, gripper=GRIPPER_CLOSED, raise_by=0.0):
     plan = json.load(open(PLAN_FILE))
     age = time.time() - plan['time']
     moveit = MoveItClient(node, frame=BASE)                      # tip: tool_frame
@@ -215,9 +215,10 @@ def go(node, buffer, gripper=GRIPPER_CLOSED):
             moveit.gripper(gripper, GRIPPER_EFFORT)
         except TimeoutError:
             node.get_logger().warn('gripper did not report completion; continuing')
-    moveit.move_to_pose(np.array(c['tool']), np.array(plan['quaternion']), OMPL, VELOCITY, VELOCITY)
+    target = np.array(c['tool']) + [0.0, 0.0, raise_by]          # raise_by: stop that much higher
+    moveit.move_to_pose(target, np.array(plan['quaternion']), OMPL, VELOCITY, VELOCITY)
     T = tf_matrix(buffer, BASE, 'tool_frame')
-    err = np.linalg.norm(T[:3, 3] - c['tool']) * 1000
+    err = np.linalg.norm(T[:3, 3] - target) * 1000
     node.get_logger().info(f"at pre-grasp: tool_frame ({T[0, 3]:.3f}, {T[1, 3]:.3f}, {T[2, 3]:.3f}) m, "
                            f"{err:.1f} mm from target, {(T[2, 3] - c['rim'][2]) * 1000:.0f} mm above the rim")
 

@@ -35,7 +35,7 @@ import rclpy
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 from tf2_ros import Buffer, TransformListener
 
@@ -57,6 +57,7 @@ STEP_VELOCITY = 0.05
 
 
 CAMERA_NODE = '/camera/camera'
+IMAGE_QOS = QoSProfile(depth=2, reliability=ReliabilityPolicy.RELIABLE)
 
 
 class Frames:
@@ -72,15 +73,24 @@ class Frames:
         node = rclpy.create_node(f'{node.get_name()}_frames')
         self.node = node
         self.restarts = 0
+        self.created = time.monotonic()
+        node.create_subscription(CameraInfo, hf.INFO_TOPIC, self.on_info, qos_profile_sensor_data)
+        self.need_depth = depth                  # False: colour only (depth slot None)
+        if depth:
+            node.create_subscription(Image, hf.DEPTH_TOPIC, self.on_depth, IMAGE_QOS)
+        # reliable: best-effort delivery of 1280x720 images loses fragments (Bot 3, 2026-11-23: 2 Hz
+        # best effort vs 23 Hz reliable)
+        node.create_subscription(Image, hf.COLOR_TOPIC, self.on_color, IMAGE_QOS)
+        # spin only once the subscriptions exist (entities added to a spinning executor are not always
+        # picked up: no frames until something woke it); later additions call wake()
         self._executor = SingleThreadedExecutor()
         self._executor.add_node(node)
         self._thread = threading.Thread(target=self._executor.spin, daemon=True)
         self._thread.start()
-        node.create_subscription(CameraInfo, hf.INFO_TOPIC, self.on_info, qos_profile_sensor_data)
-        self.need_depth = depth                  # False: colour only (depth slot None)
-        if depth:
-            node.create_subscription(Image, hf.DEPTH_TOPIC, self.on_depth, qos_profile_sensor_data)
-        node.create_subscription(Image, hf.COLOR_TOPIC, self.on_color, qos_profile_sensor_data)
+
+    def wake(self):
+        """Call after adding a timer / client / publisher to ``self.node``."""
+        self._executor.wake()
 
     def on_info(self, msg):
         self.K = np.array(msg.k).reshape(3, 3)
@@ -95,6 +105,12 @@ class Frames:
                 return
             self.frames.append((time.monotonic(), msg, self.depth))
             self.frames = self.frames[-2 * FRAMES:]
+
+    def latest(self):
+        """(arrival time, rgb) of the newest colour frame, or None (no waiting)."""
+        with self.lock:
+            f = self.frames[-1] if self.frames else None
+        return None if f is None else (f[0], hf.image_to_numpy(f[1]))
 
     def camera(self, timeout=10.0):
         """(K, (width, height)) from a fresh frame (camera watchdog included)."""
@@ -114,6 +130,7 @@ class Frames:
         from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
         from rcl_interfaces.srv import SetParameters
         cli = self.node.create_client(SetParameters, CAMERA_NODE + '/set_parameters')
+        self.wake()
         if not cli.wait_for_service(timeout_sec=3.0):
             return False
         for v in (False, True):
@@ -128,7 +145,7 @@ class Frames:
         self.node.get_logger().warn(f'camera stalled: restarted its sensor (enable_color off/on), #{self.restarts}')
         return True
 
-    def after(self, t0, n=FRAMES, timeout=10.0, stall=3.0):
+    def after(self, t0, n=FRAMES, timeout=10.0, stall=4.0):
         """``n`` frames that arrived after monotonic time ``t0``; restarts the camera once if none
         arrives for ``stall`` s."""
         deadline = time.monotonic() + timeout
@@ -138,7 +155,8 @@ class Frames:
                 fresh = [f for f in self.frames if f[0] > t0]
                 newest = self.frames[-1][0] if self.frames else None
             now = time.monotonic()
-            if not restarted and now - max(newest or 0.0, t0) > stall and now > t0 + stall:
+            # stalled: nothing new for `stall` s (counted from the subscription's start: discovery takes ~1-2 s)
+            if not restarted and now - max(newest or self.created + 2.0, t0) > stall:
                 restarted = self.restart_camera()
                 deadline = time.monotonic() + timeout
                 continue

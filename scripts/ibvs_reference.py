@@ -197,18 +197,21 @@ def tilt_deg(R):
     return math.degrees(math.acos(float(np.clip(-R[2, 2], -1.0, 1.0))))
 
 
-def lower_to(node, buffer, moveit, plan, h):
+def lower_to(node, buffer, moveit, plan, h, view=None):
     """Straight down (base z) to the stage height h, keeping x, y and the orientation."""
     T = pc.tf_matrix(buffer, pc.BASE, 'tool_frame')
     goal = T[:3, 3].copy()
     goal[2] = at_height(plan, h)['cell']['tool'][2]
     node.get_logger().info(f'--- stage: tube bottom {h * 1000:.0f} mm above the rim: tool z {T[2, 3]:.4f} -> '
                            f'{goal[2]:.4f} m ({(goal[2] - T[2, 3]) * 1000:+.1f} mm); tilt {tilt_deg(T[:3, :3]):.2f} deg -> 0')
+    if view is not None:
+        view.update(status=f'going down to {h * 1000:.0f} mm (tube bottom above the rim)', star=None, meas=None,
+                    pred=None, step=None)
     moveit.move_linear(goal, geo.matrix_to_quat(level(plan, T[:3, :3])), STEP_VELOCITY, STEP_VELOCITY,
                        max_cartesian_speed=DESCENT_SPEED)
 
 
-def run(node, buffer, frames, step, gain, max_steps, with_z=False, tol=LATERAL_TOL, height=None, moveit=None):
+def run(node, buffer, frames, step, gain, max_steps, with_z=False, tol=LATERAL_TOL, height=None, moveit=None, view=None):
     log = node.get_logger()
     saved = json.load(open(pc.PLAN_FILE))
     plan = saved if height is None else at_height(saved, height)
@@ -222,6 +225,10 @@ def run(node, buffer, frames, step, gain, max_steps, with_z=False, tol=LATERAL_T
     s_star, z_star = desired_corners(plan, T_tool_opt, K)
     log.info(f'{session.describe()}; target {plan["cell"]["name"]}, reference {plan["reference"]["name"]}; '
              f's* centre ({s_star[:, 0].mean():.1f}, {s_star[:, 1].mean():.1f}) px at {z_star.mean() * 1000:.0f} mm')
+    if view is not None:
+        view.update(status='servoing', star=s_star, meas=None, pred=None, step=None, err_px=None,
+                    stage=f"{plan['cell']['name']}: tube bottom {plan['tube_bottom_above_rim'] * 1000:.0f} mm above the rim, "
+                          f"reference {plan['reference']['name']}")
     if step == 'servo' and moveit is None:
         moveit = MoveItClient(node, frame=pc.BASE)
         moveit.wait_for_servers(30.0)
@@ -230,6 +237,8 @@ def run(node, buffer, frames, step, gain, max_steps, with_z=False, tol=LATERAL_T
     for i in range(max_steps + 1):
         s, pred, T_base_opt = measure(frames, buffer, plan, f'{i:02d}')
         if s is None:
+            if view is not None:
+                view.update(status='reference square NOT found', pred=pred, meas=None, step=i)
             lost += 1
             log.warn(f'[{i}] reference square not found near ({pred[:, 0].mean():.0f}, {pred[:, 1].mean():.0f}) px; '
                      f'debug image in {DEBUG_DIR}')
@@ -251,6 +260,9 @@ def run(node, buffer, frames, step, gain, max_steps, with_z=False, tol=LATERAL_T
                  f'{np.mean(np.linalg.norm(s - pred, axis=1)):.1f} px off | step: tool '
                  f'{np.round(d_base * 1000, 2)} mm (base), yaw {math.degrees(wz):+.2f} deg')
         history.append({'step': i, 'error_px': e_px, 'tool': T_base_tool[:3, 3].tolist()})
+        if view is not None:
+            view.update(status='measured: moving' if e_px >= tol_px else 'converged', meas=s, pred=pred, step=i,
+                        err_px=e_px, err_mm=e_px * float(Z.mean()) / K[0, 0] * 1000, tol_px=tol_px)
         if step == 'detect':
             log.info('nothing moved (detect)')
             break
@@ -368,6 +380,8 @@ def main():
     buffer = Buffer()
     TransformListener(buffer, node)
     frames = ib.Frames(node, depth=False)      # the square comes from colour only
+    import servo_view
+    view = servo_view.ServoView(frames)        # live view on /ibvs/image (rqt_image_view /ibvs/image)
     ex = MultiThreadedExecutor()
     ex.add_node(node)
     spinner = threading.Thread(target=ex.spin, daemon=True)
@@ -381,16 +395,18 @@ def main():
             moveit.wait_for_servers(30.0)
             plan = json.load(open(pc.PLAN_FILE))
             for h in (float(v) / 1000 for v in args.heights.split(',')):
-                lower_to(node, buffer, moveit, plan, h)
+                lower_to(node, buffer, moveit, plan, h, view)
                 code = run(node, buffer, frames, 'servo', args.gain, args.max_steps, args.with_z,
-                           args.tol_mm / 1000, height=h)
+                           args.tol_mm / 1000, height=h, view=view)
                 if code:
                     break
         else:
-            code = run(node, buffer, frames, args.step, args.gain, args.max_steps, args.with_z, args.tol_mm / 1000)
+            code = run(node, buffer, frames, args.step, args.gain, args.max_steps, args.with_z, args.tol_mm / 1000,
+                       view=view)
     except Exception as e:
         node.get_logger().error(f'{args.step} failed: {e}')
     finally:
+        frames.close()                         # before rclpy shuts down (else the process aborts on exit)
         ex.shutdown(timeout_sec=2.0)
         spinner.join(2.0)
         node.destroy_node()
