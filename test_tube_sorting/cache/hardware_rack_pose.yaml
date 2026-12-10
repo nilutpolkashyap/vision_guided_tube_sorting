@@ -1,0 +1,39 @@
+schema_version: 1
+localized: true
+saved_at_utc: '2026-12-10T02:45:52.840492+00:00'
+capture_stamp:
+  sec: 1796870752
+  nanosec: 805230225
+context:
+  reference_frame: base_link
+  marker_frame: hardware_aruco_0_center
+  rack_frame: hardware_source_rack_center
+  dictionary: DICT_4X4_50
+  marker_id: 1
+  marker_length: 0.04
+  rack_plate_size:
+  - 0.247
+  - 0.103
+  - 0.003
+  rack_plate_bottom_heights:
+  - 0.0
+  - 0.03
+  - 0.05
+  marker_center_height: 0.02
+  marker_standoff: 0.0001
+marker_pose:
+- 0.1701833799188716
+- 0.2086527865420461
+- 0.04687189305118634
+- 0.596087574148229
+- -0.37751968851493956
+- -0.39994412432774307
+- 0.5849813553826971
+rack_center_pose:
+- 0.28382444882545554
+- 0.2573289390725809
+- 0.052834244315004594
+- 0.016765327289167905
+- 0.005659108523635829
+- 0.20180255834412178
+- 0.9792663711868044

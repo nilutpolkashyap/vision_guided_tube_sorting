@@ -1,0 +1,85 @@
+# Standalone insertion: start with a tube already held.
+# Empty cache path uses this package's cache, rewritten by rack_localization.
+destination_rack_cache_file: ''
+target_cell: r2c2  # r0 is nearest the base; c0 is rack -Y; row 7 is reference only.
+
+# First place tool_frame directly above the saved destination marker.
+marker_hover_height: 0.30  # metres above marker centre
+velocity_scaling: 0.10
+descent_speed_mm_s: 15.0
+
+# Held-tube geometry: distance along tool +Z from tool_frame to tube bottom.
+# Update this if tube length or the position where it is gripped changes.
+tube_bottom_in_tool_mm: 122.0
+approach_raise_mm: 35.0
+heights_mm: [90.0, 40.0, 10.0]  # Tube bottom above the plate rim, vertical stages.
+
+# Same boundary/opening alignment as rack_numbering_test, now used for targeting.
+# Known opening spacing gives a metric 3D rack pose after image alignment.
+# Saved localization initializes the search and axes. The camera mount/hand-eye
+# calibration must still be correct; the fit does not update that calibration.
+alignment_timeout: 20.0
+alignment_samples: 2
+max_image_age: 0.75
+max_rack_correction_mm: 120.0  # Larger marker/rack offsets require independent rim depth support.
+max_rack_fit_error_mm: 5.0
+max_plate_height_change_mm: 15.0  # Log large corrections; only accept with matching rim depth.
+depth_plane_tolerance_mm: 8.0
+min_depth_support: 80
+
+# Look-and-move IBVS on the next row, same column; remeasure at each stage.
+gain: 0.45
+# Up to twelve bounded corrections toward the 2mm centre target.
+max_steps: 12
+stage_tolerance_mm: 2.0
+tolerance_mm: 2.0
+release_to: 0.52  # Partial opening after final alignment, never a full opening.
+
+# Align a round tube by the reference opening centre; keep the planned rack yaw.
+# 'corners' restores the original eight-feature XY/yaw controller.
+alignment_mode: centre_xy
+alignment_step_mm: 2.0
+alignment_confirmations: 2
+# First reading must meet 2mm; the next may vary by another 0.5mm without
+# resetting confirmation or commanding another tiny correction.
+alignment_confirmation_margin_mm: 0.5
+reference_reacquire_timeout: 12.0
+reference_jump_mm: 6.0
+# Below half the minimum grid pitch: reacquire outliers without changing cells.
+reference_identity_fraction: 0.49
+# For both alignment modes: after the last descent, open at heights_mm[-1]
+# (10mm tube-bottom height by default). No final IBVS result is required.
+# The arm motion must complete and the measured height must be within this band.
+release_height_tolerance_mm: 5.0
+# true restores visual alignment at the final height instead of height release.
+final_visual_alignment: false
+
+# Robot/camera settings used by insertion; no other settings YAML is loaded.
+reference_frame: base_link
+tool_link: tool_frame
+planning_group: arm
+move_group_action: /move_action
+gripper_action: /gen3_lite_2f_gripper_controller/gripper_cmd
+image_topic: /camera/camera/color/image_raw
+depth_topic: /camera/camera/aligned_depth_to_color/image_raw
+camera_info_topic: /camera/camera/color/camera_info
+camera_optical_frame: camera_color_optical_frame
+destination_marker_id: 0
+workspace_min: [-0.70, -0.70, 0.05]
+workspace_max: [0.70, 0.70, 1.30]
+
+# Insertion grid. Rack plate/marker dimensions and transforms come from its cache.
+rack_rows: 8
+rack_columns: 3
+row_pitch_mm: 29.3
+column_pitch_mm: 32.5
+opening_width_mm: 26.0
+tube_length_mm: 140.0
+
+# The working partial release and return-home behaviour.
+gripper_effort: 10.0
+# end_effector_link pose in base_link: XYZ (m), quaternion XYZW.
+home_pose: [0.329, -0.017, 0.391, 1.0, -0.017, -0.012, -0.011]
+add_table_collision: true
+table_collision_position: [0.4, 0.0, -0.035]
+table_collision_size: [1.4, 1.4, 0.05]

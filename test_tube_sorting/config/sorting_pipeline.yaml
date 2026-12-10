@@ -1,0 +1,31 @@
+# One tube per launch: grasp and lift -> scan pose -> barcode -> insert -> home.
+# Run rack_localization.launch.py beforehand if either rack has moved.
+# Uses only test_tube_sorting's own source/destination caches by default.
+# Existing grasp/scanner/insertion code and tuning are unchanged.
+# Relative config filenames below are resolved inside this package's config/.
+grasp_config: tube_grasp.yaml
+insertion_config: insertion.yaml
+show_grasp_view: true
+show_scanner_view: true
+show_insertion_view: true
+# Each view closes when its stage finishes; the next stage starts afterward.
+
+# Keep IDs quoted: leading zeros are part of the barcode payload.
+barcode_to_cell:
+  '0001': r0c0
+  '0002': r2c2
+  '0003': r1c1
+  '0004': r1c2
+
+# Scan settings. Angles are absolute joint-6 angles in degrees.
+# Shows the live camera/angle/readout while scanning, then closes automatically.
+# Set show_scanner_view: false above for the original headless scanner.
+# Stops on the first read; unknown/multiple codes stop the pipeline without insertion.
+# CSV output is unique to this run; its path is printed at startup.
+scanner:
+  image_topic: /scanner_camera/image_raw
+  start_degrees: -140.0
+  end_degrees: 140.0
+  step_degrees: 20.0
+  scan_seconds: 1.0
+  joint_speed_deg_s: 30.0

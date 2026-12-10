@@ -1,0 +1,82 @@
+rack_localization:
+  ros__parameters:
+    # Robot frames and MoveIt.
+    use_sim_time: false
+    reference_frame: base_link
+    tool_link: tool_frame
+    planning_group: arm
+    move_group_action: /move_action
+
+    # Wrist camera streams.
+    image_topic: /camera/camera/color/image_raw
+    camera_info_topic: /camera/camera/color/camera_info
+
+    # Rack markers: outer black square size, excluding the white border, metres.
+    dictionary: DICT_4X4_50
+    marker_length: 0.04
+    source_marker_id: 1
+    destination_marker_id: 0
+    marker_frame: hardware_aruco_0_center  # Preserved source TF name; source ID is 1.
+    rack_frame: hardware_source_rack_center
+    destination_marker_frame: hardware_destination_aruco_0_center
+    destination_rack_frame: hardware_destination_rack_center
+
+    # TOOL poses in base_link: [x, y, z, qx, qy, qz, qw], metres/quaternion.
+    source_observation_pose: [0.148, 0.157, 0.213, 0.215, 0.929, 0.298, 0.050]
+    destination_observation_pose: [0.145, -0.159, 0.213, 0.832, 0.472, 0.167, 0.238]
+    # Return here after both racks are localized. Joint_1 ... joint_6, radians.
+    home_joint_positions: [0.02819, -0.6271, 0.5156, -1.5385, -1.9538, -1.5784]
+
+    # Rack plate [length, width, thickness] and bottom-surface elevations, metres.
+    # Three plates give a total height of 0.053 m. No STL files are loaded.
+    rack_plate_size: [0.247, 0.103, 0.003]
+    rack_plate_bottom_heights: [0.0, 0.03, 0.05]
+    marker_center_height: 0.020  # Above the rack bottom, on its short width face.
+    marker_standoff: 0.0001
+    publish_rack_overlay: true
+    camera_height: 0.30
+    camera_yaw_offset: 0.0
+
+    # Motion limits and timing. Scaling values are fractions of joint limits.
+    move_to_observation: true
+    execute: true  # The launch's execute argument takes precedence.
+    velocity_scaling: 0.25
+    acceleration_scaling: 0.20
+    planning_time: 10.0
+    action_timeout: 120.0
+    startup_timeout: 30.0
+    settle_seconds: 1.0
+    position_tolerance: 0.005
+    orientation_tolerance: 0.03
+    verification_timeout: 5.0
+    verification_position_tolerance: 0.008
+    verification_angle_tolerance: 0.05
+    workspace_min: [-0.70, -0.70, 0.05]
+    workspace_max: [0.70, 0.70, 1.30]
+
+    # ArUco detection and pose stability.
+    detection_timeout: 30.0
+    stable_samples: 5
+    stability_position_tolerance: 0.005
+    stability_angle_tolerance: 0.05
+    max_image_age: 0.5
+    max_reprojection_error: 2.0
+    min_marker_side_pixels: 20.0
+
+    # Verified joint_1 ... joint_6 commands are saved in hardware_observation_joints.yaml.
+    # Actual reached joints are recorded separately so tracking offsets do not accumulate.
+    # First visit: solve IK seeded by the current arm posture (source seeds destination).
+    # Later visits reuse the recorded joints. Changing an XYZ/quaternion pose invalidates
+    # only its saved joint configuration; no joint-1 angle is assumed or hardcoded.
+    # Cached FK must meet the tighter planning pose tolerance; otherwise IK is refreshed.
+    observation_joint_cache_file: ''
+    joint_interpolation_step: 0.01  # Maximum joint increment between collision checks, rad.
+    joint_goal_tolerance: 0.01
+    # Default: stop if the direct joint path is blocked, without taking a detour.
+    # true: permit OMPL to find another path to the same final joint configuration.
+    allow_joint_plan_fallback: false
+    # Empty cache paths are resolved by the launch file to the package cache directory.
+    source_rack_cache_file: ''
+    destination_rack_cache_file: ''
+
+    # Record an observation pose with: ros2 run tf2_ros tf2_echo base_link tool_frame

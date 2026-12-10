@@ -1,0 +1,29 @@
+# Used only by sorting_pipeline_fast.launch.py / sorting_pipeline_fast_repeat.launch.py.
+# Original scripts, pipeline settings and precision-motion speeds stay unchanged.
+# Fraction of MoveIt's model velocity AND acceleration limits for free transfers.
+joint_scaling: 0.50
+# Cartesian tool speed cap in metres/second for source-rack hovers and scan-pose
+# transfers that use Cartesian motion. Joint-goal scan transfers use joint_scaling.
+cartesian_tip_speed: 0.15
+# If the complete straight path to the source marker is unavailable, plan a
+# collision-checked joint transfer to that same hover pose. Applies only to the
+# source-marker transfer; rack-centre moves, descent and lift remain Cartesian.
+source_hover_joint_fallback: true
+
+# Faster: source ArUco hover, rack-centre hover, lifted tube -> scan pose,
+#         scan pose -> destination ArUco hover.
+# Unchanged: tube pre-grasp/IBVS, descent, closure, vertical lift, barcode rotation,
+#            insertion approach/IBVS/descent/release/retraction, final home move.
+
+# The fast variant also validates cap occupancy against the current RGB-D view.
+# Measured rack height is camera-relative: it does not use a hardcoded table Z.
+cap_validation:
+  minimum_surface_fraction: 0.35
+  minimum_rack_height_mm: 8.0
+  minimum_rim_support: 0.40
+  mesh_hole_limit: 4
+  rack_plane_error_mm: 3.0
+
+# Insertion tracking, IBVS, descent and release use insertion.yaml and the same
+# implementation as the working aligned insertion sequence. This profile only
+# changes its free transfer to the destination marker.
